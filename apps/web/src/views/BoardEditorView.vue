@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { Board, Clue } from "@kuldvillak/shared";
 import * as api from "../api";
+import { useAutosave } from "../composables/useAutosave";
 import {
     rememberBoard,
     storedToken,
@@ -17,7 +18,16 @@ const router = useRouter();
 
 const board = ref<Board | null>(null);
 const token = ref<string | null>(null);
-const status = ref<"idle" | "saving" | "saved" | "error">("idle");
+const {
+    status: saveStatus,
+    problem: saveProblem,
+    queue,
+    flush,
+    immediate,
+    markDirty,
+    hasPending,
+} = useAutosave();
+/** Load and host failures; save failures live on the autosave state. */
 const problem = ref<string | null>(null);
 const selected = ref<{ category: number; row: number } | null>(null);
 const copied = ref(false);
@@ -39,59 +49,13 @@ const editLink = computed(() =>
         : "",
 );
 
-/*
- * Autosave. Edits are keyed so that touching two fields in quick succession
- * saves both rather than the later one cancelling the earlier -- a single
- * shared debounce timer would silently drop the first edit.
- */
-const pending = new Map<string, () => Promise<unknown>>();
-let timer: ReturnType<typeof setTimeout> | undefined;
-
-function queue(key: string, op: () => Promise<unknown>) {
-    pending.set(key, op);
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(flush, 600);
-}
-
-async function flush() {
-    if (timer) {
-        clearTimeout(timer);
-        timer = undefined;
-    }
-    if (!pending.size) return;
-
-    const ops = [...pending.values()];
-    pending.clear();
-    status.value = "saving";
-    try {
-        // Sequential: each response is a full board, so overlapping writes
-        // would race to describe the same document.
-        for (const op of ops) await op();
-        status.value = "saved";
-        problem.value = null;
-    } catch (error) {
-        status.value = "error";
-        problem.value =
-            error instanceof Error ? error.message : "Salvestamine ebaõnnestus";
-    }
-}
-
 /**
  * Structural changes replace the local board wholesale, so any queued text
  * edit must land first or it would be discarded by the incoming snapshot.
  */
 async function structural(op: () => Promise<Board>) {
-    await flush();
-    status.value = "saving";
-    try {
-        board.value = await op();
-        status.value = "saved";
-        problem.value = null;
-    } catch (error) {
-        status.value = "error";
-        problem.value =
-            error instanceof Error ? error.message : "Muutmine ebaõnnestus";
-    }
+    const updated = await immediate(op);
+    if (updated) board.value = updated;
 }
 
 onMounted(async () => {
@@ -124,7 +88,7 @@ onMounted(async () => {
 onBeforeUnmount(flush);
 
 function warnIfUnsaved(event: BeforeUnloadEvent) {
-    if (pending.size) event.preventDefault();
+    if (hasPending()) event.preventDefault();
 }
 onMounted(() => window.addEventListener("beforeunload", warnIfUnsaved));
 onBeforeUnmount(() =>
@@ -136,7 +100,12 @@ function onTitleInput(value: string) {
     board.value.title = value;
     updateStoredTitle(props.id, value);
     const trimmed = value.trim();
-    if (!trimmed) return; // The server rejects an empty title; wait for text.
+    if (!trimmed) {
+        // The server rejects an empty title, so nothing can be sent yet --
+        // but the label must not go on claiming the board is saved.
+        markDirty();
+        return;
+    }
     queue("board:title", () =>
         api.renameBoard(props.id, token.value!, trimmed),
     );
@@ -193,10 +162,10 @@ async function host() {
 <template>
     <main class="mx-auto max-w-7xl px-4 py-6">
         <p
-            v-if="problem"
+            v-if="problem || saveProblem"
             class="mb-4 rounded-lg bg-red-500/15 px-4 py-3 text-red-300"
         >
-            {{ problem }}
+            {{ problem || saveProblem }}
         </p>
 
         <div v-if="!board" class="py-20 text-center text-white/40">Laadin…</div>
@@ -214,19 +183,25 @@ async function host() {
                 />
 
                 <span
-                    class="text-sm"
+                    class="text-sm whitespace-nowrap"
                     :class="{
-                        'text-white/40': status === 'idle',
-                        'text-white/70': status === 'saving',
-                        'text-emerald-400': status === 'saved',
-                        'text-red-400': status === 'error',
+                        'text-white/40': saveStatus === 'idle',
+                        'text-amber-300': saveStatus === 'dirty',
+                        'text-white/70': saveStatus === 'saving',
+                        'text-emerald-400': saveStatus === 'saved',
+                        'text-red-400': saveStatus === 'error',
                     }"
                 >
-                    <template v-if="status === 'saving'">Salvestan…</template>
-                    <template v-else-if="status === 'saved'"
+                    <template v-if="saveStatus === 'dirty'"
+                        >Salvestamata muudatused</template
+                    >
+                    <template v-else-if="saveStatus === 'saving'"
+                        >Salvestan…</template
+                    >
+                    <template v-else-if="saveStatus === 'saved'"
                         >Salvestatud ✓</template
                     >
-                    <template v-else-if="status === 'error'"
+                    <template v-else-if="saveStatus === 'error'"
                         >Salvestamine ebaõnnestus ⚠</template
                     >
                 </span>
