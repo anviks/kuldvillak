@@ -431,3 +431,94 @@ describe("who picks next", () => {
         expect(state.control).toBe(j1.playerId);
     });
 });
+
+describe("clue ordering", () => {
+    it("refuses a clue with an unplayed one above it", async () => {
+        const { host } = await seatedGame();
+        const category = host.latest()!.categories[0]!;
+
+        const res = await host.ask("openClue", {
+            clueId: category.clues[2]!.id,
+        });
+        expect(res.ok).toBe(false);
+        expect(host.latest()!.phase).toBe("board");
+    });
+
+    it("allows the topmost unplayed clue", async () => {
+        const { host } = await seatedGame();
+        const category = host.latest()!.categories[0]!;
+
+        const res = await host.ask("openClue", {
+            clueId: category.clues[0]!.id,
+        });
+        expect(res.ok).toBe(true);
+    });
+
+    it("marks exactly one clue openable per category", async () => {
+        const { host } = await seatedGame();
+        for (const category of host.latest()!.categories) {
+            const openable = category.clues.filter((c) => c.openable);
+            expect(openable).toHaveLength(1);
+            expect(openable[0]!.id).toBe(category.clues[0]!.id);
+        }
+    });
+
+    it("advances to the next clue once the top one is played", async () => {
+        const { host, p1, clueId } = await seatedGame();
+        await host.ask("openClue", { clueId });
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: true });
+
+        const state = await host.until((s) => s.phase === "board");
+        const category = state.categories[0]!;
+        expect(category.clues[0]!.used).toBe(true);
+        expect(category.clues[0]!.openable).toBe(false);
+        expect(category.clues[1]!.openable).toBe(true);
+
+        // And the newly opened one is now actually accepted.
+        const res = await host.ask("openClue", {
+            clueId: category.clues[1]!.id,
+        });
+        expect(res.ok).toBe(true);
+    });
+
+    it("advances when a clue is closed without being answered", async () => {
+        const { host, clueId } = await seatedGame();
+        await host.ask("openClue", { clueId });
+        await host.ask("closeClue");
+
+        const state = await host.until((s) => s.phase === "board");
+        expect(state.categories[0]!.clues[1]!.openable).toBe(true);
+    });
+
+    it("leaves nothing openable once a category is exhausted", async () => {
+        const { host } = await seatedGame();
+        const rows = host.latest()!.categories[0]!.clues.length;
+
+        for (let i = 0; i < rows; i++) {
+            const category = host.latest()!.categories[0]!;
+            await host.ask("openClue", { clueId: category.clues[i]!.id });
+            await host.ask("closeClue");
+            await host.until((s) => s.phase === "board");
+        }
+
+        const category = host.latest()!.categories[0]!;
+        expect(category.clues.every((c) => c.used)).toBe(true);
+        expect(category.clues.some((c) => c.openable)).toBe(false);
+    });
+
+    it("tracks each category independently", async () => {
+        const { host } = await seatedGame();
+        const first = host.latest()!.categories[0]!;
+        await host.ask("openClue", { clueId: first.clues[0]!.id });
+        await host.ask("closeClue");
+        await host.until((s) => s.phase === "board");
+
+        const state = host.latest()!;
+        // Playing one category must not advance another.
+        expect(state.categories[0]!.clues[1]!.openable).toBe(true);
+        expect(state.categories[1]!.clues[0]!.openable).toBe(true);
+        expect(state.categories[1]!.clues[1]!.openable).toBe(false);
+    });
+});
