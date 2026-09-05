@@ -93,8 +93,16 @@ shape settles and there is data worth preserving.
   relying on the tiles being disabled. This is the one rule that _is_ enforced
   rather than advisory, because the mistake it prevents is irreversible: an
   opened clue is spoiled and cannot be un-seen.
-- **Answers never reach players.** The host socket gets a separate, richer snapshot;
-  the board screen and phones receive the same state with `answer` stripped.
+- **Answers reach players only when the host reveals them.** The host socket
+  always carries the answer, since judging needs it; everyone else gets the
+  same state with `answer` stripped until the host pushes it to the tabloo --
+  the moment for telling the room what it was when nobody got it. The reveal
+  clears with the clue, so it cannot leak into the next one.
+- **The console is private, the tabloo is public.** `/screen/:code` is what the
+  room sees: categories, values, clue text, scores. The host console carries
+  the answers and belongs on the host's own device. The console tracks whether
+  a tabloo is attached and points at it while none is, so the hint disappears
+  once satisfied instead of nagging.
 - **A socket belongs to one room at a time.** Every attachment point releases
   whatever the socket was attached to first. Hosting a second game otherwise
   left the socket registered as host of both, and host lookups return the
