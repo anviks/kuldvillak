@@ -90,12 +90,7 @@ export function getBoard(db: Db, boardId: string): Board | null {
               .all()
         : [];
 
-    const byCategory = new Map<string, typeof clueRows>();
-    for (const clue of clueRows) {
-        const list = byCategory.get(clue.categoryId) ?? [];
-        list.push(clue);
-        byCategory.set(clue.categoryId, list);
-    }
+    const byCategory = Map.groupBy(clueRows, (clue) => clue.categoryId);
 
     return {
         id: row.id,
