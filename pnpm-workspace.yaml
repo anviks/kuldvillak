@@ -4,4 +4,6 @@ packages:
 
 # esbuild fetches its native binary in a postinstall; Vite cannot build without it.
 allowBuilds:
+    # Native module; compiles a binding during install.
+    better-sqlite3: true
     esbuild: true
