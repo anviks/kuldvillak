@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from "vue-router";
+import { canonicalCodeRedirect } from "./router-guards";
 
 export const router = createRouter({
     history: createWebHistory(),
@@ -34,3 +35,5 @@ export const router = createRouter({
         },
     ],
 });
+
+router.beforeEach(canonicalCodeRedirect);
