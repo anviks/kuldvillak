@@ -1,0 +1,12 @@
+{
+    // Root-level config files are not part of any app's tsconfig, so without
+    // this they land in the editor's "inferred project", whose module
+    // resolution defaults are not guaranteed to search node_modules. That is
+    // what silently strips IntelliSense from `@type {import("prettier").Config}`.
+    "extends": "./tsconfig.base.json",
+    "compilerOptions": {
+        "allowJs": true,
+        "checkJs": true
+    },
+    "include": ["*.mjs", "*.mts", "*.ts"]
+}
