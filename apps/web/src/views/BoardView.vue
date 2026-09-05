@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted } from "vue";
+import { computed, onBeforeUnmount, onMounted, watch } from "vue";
 import QrcodeVue from "qrcode.vue";
 import { useGameStore } from "../stores/game";
 import { socket, watchRoom } from "../socket";
@@ -11,10 +11,18 @@ const game = useGameStore();
 const joinUrl = computed(() => `${location.origin}/play/${props.code}`);
 const columns = computed(() => game.state?.categories.length ?? 0);
 
-onMounted(() => {
-    watchRoom(props.code);
-    socket.on("connect", () => watchRoom(props.code));
-});
+const onConnect = () => watchRoom(props.code);
+onMounted(() => socket.on("connect", onConnect));
+onBeforeUnmount(() => socket.off("connect", onConnect));
+
+watch(
+    () => props.code,
+    () => {
+        game.reset();
+        watchRoom(props.code);
+    },
+    { immediate: true },
+);
 </script>
 
 <template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import QrcodeVue from "qrcode.vue";
 import { useGameStore } from "../stores/game";
 import type { PublicClue } from "@kuldvillak/shared";
@@ -36,10 +36,21 @@ async function attach() {
     problem.value = res.ok ? null : res.error;
 }
 
-onMounted(() => {
-    attach();
-    socket.on("connect", attach);
-});
+onMounted(() => socket.on("connect", attach));
+// Without removing it, every room visited this session re-attaches on the next
+// reconnect -- which is exactly how a socket ends up hosting two rooms.
+onBeforeUnmount(() => socket.off("connect", attach));
+
+// vue-router reuses the component when only the param changes, so onMounted
+// does not run again; watch the code instead.
+watch(
+    () => props.code,
+    () => {
+        game.reset();
+        attach();
+    },
+    { immediate: true },
+);
 
 /**
  * Three states, not two: played, playable, and locked behind a clue further

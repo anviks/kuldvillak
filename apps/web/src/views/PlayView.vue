@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useWakeLock } from "@vueuse/core";
 import { MAX_NAME_LENGTH } from "@kuldvillak/shared";
 import { useGameStore } from "../stores/game";
@@ -45,12 +45,23 @@ async function attach() {
     }
 }
 
-onMounted(() => {
-    attach();
-    socket.on("connect", () => {
-        if (playerId.value) attach();
-    });
-});
+const onConnect = () => {
+    if (playerId.value) attach();
+};
+onMounted(() => socket.on("connect", onConnect));
+onBeforeUnmount(() => socket.off("connect", onConnect));
+
+watch(
+    () => props.code,
+    () => {
+        game.reset();
+        // A different room means a different seat; fall back to the name form
+        // unless this browser already holds an identity for it.
+        playerId.value = null;
+        attach();
+    },
+    { immediate: true },
+);
 
 async function join() {
     const trimmed = name.value.trim();

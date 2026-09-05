@@ -52,6 +52,17 @@ export const useGameStore = defineStore("game", () => {
             : null;
     });
 
+    /**
+     * Clears everything from a previous room. Without this, moving to another
+     * game renders the old board and players until the first snapshot lands --
+     * and keeps rendering them for good if attaching fails.
+     */
+    function reset() {
+        state.value = null;
+        lastBuzz.value = null;
+        error.value = null;
+    }
+
     function setError(message: string | null) {
         error.value = message;
     }
@@ -65,6 +76,7 @@ export const useGameStore = defineStore("game", () => {
         players,
         lockedPlayer,
         controlPlayer,
+        reset,
         setError,
     };
 });
