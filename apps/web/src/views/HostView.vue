@@ -220,15 +220,13 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
 
             <!-- Scoreboard -->
             <section class="mt-8 border-t border-white/10 pt-5">
-                <p class="mb-2 text-xs tracking-widest text-white/30 uppercase">
-                    Klõpsa mängijal, et anda talle valimisõigus
-                </p>
                 <ul class="flex flex-wrap gap-3">
                     <li
                         v-for="player in game.players"
                         :key="player.id"
                         role="button"
                         tabindex="0"
+                        :title="`Määra ${player.name} valijaks`"
                         class="tap flex cursor-pointer items-center gap-3 rounded-xl bg-white/5 px-4 py-3 transition hover:bg-white/10"
                         :class="{
                             'opacity-40': !player.connected,
