@@ -40,6 +40,8 @@ export interface Room {
     lockedBy: string | null;
     /** Players who got this clue wrong; cleared when the clue closes. */
     lockedOut: Set<string>;
+    /** Whose pick it is. Advisory; see GameState.control. */
+    control: string | null;
     /** Clue ids already played. */
     used: Set<string>;
     lastActivity: number;
@@ -94,6 +96,7 @@ export function serialize(room: Room, isHost: boolean): GameState {
         activeClue,
         lockedBy: room.lockedBy,
         lockedOut: [...room.lockedOut],
+        control: room.control,
         isHost,
     };
 }
@@ -116,6 +119,7 @@ export class RoomRegistry {
             activeClueId: null,
             lockedBy: null,
             lockedOut: new Set(),
+            control: null,
             used: new Set(),
             lastActivity: Date.now(),
         };
@@ -161,6 +165,7 @@ export class RoomRegistry {
         player.graceTimer = setTimeout(() => {
             room.players.delete(player.id);
             room.lockedOut.delete(player.id);
+            if (room.control === player.id) room.control = null;
             if (room.lockedBy === player.id) {
                 room.lockedBy = null;
                 if (room.phase === "locked") room.phase = "clueOpen";

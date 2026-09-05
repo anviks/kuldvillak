@@ -91,6 +91,13 @@ export interface GameState {
     activeClue: ActiveClue | null;
     /** Player who currently holds the buzzer lock, if any. */
     lockedBy: string | null;
+    /**
+     * Whose turn it is to pick the next clue. Advisory only -- the host can
+     * open any clue regardless, because a real table does not always agree
+     * with the rule. Set by the last correct answer, and deliberately left
+     * alone when nobody answers correctly, which is the standard convention.
+     */
+    control: string | null;
     /** Players who already answered this clue wrong and cannot buzz again. */
     lockedOut: string[];
     /** True only in the copy sent to the host socket. */

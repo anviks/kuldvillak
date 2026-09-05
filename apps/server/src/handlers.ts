@@ -6,6 +6,7 @@ import {
     JoinRoomInput,
     OpenClueInput,
     RejoinInput,
+    SetControlInput,
     type Board,
     type ClientToServerEvents,
     type Err,
@@ -197,6 +198,10 @@ export function registerHandlers(
 
             if (parsed.data.correct) {
                 player.score += found.clue.value;
+                // The correct answerer picks next. On a wrong answer control
+                // is deliberately left alone, so if nobody gets it right it
+                // stays with whoever chose the clue.
+                room.control = player.id;
                 room.used.add(found.clue.id);
                 room.activeClueId = null;
                 room.phase = "board";
@@ -228,6 +233,26 @@ export function registerHandlers(
             room.lockedBy = null;
             room.lockedOut.clear();
             room.phase = "clueOpen";
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            broadcast(io, room);
+        });
+
+        socket.on("setControl", (input, cb) => {
+            const room = asHost();
+            if (!room)
+                return reply(cb, fail("Ainult juht saab valija määrata"));
+
+            const parsed = SetControlInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane päring"));
+            if (
+                parsed.data.playerId !== null &&
+                !room.players.has(parsed.data.playerId)
+            ) {
+                return reply(cb, fail("Mängijat ei leitud"));
+            }
+
+            room.control = parsed.data.playerId;
             room.lastActivity = Date.now();
             reply(cb, OK);
             broadcast(io, room);
