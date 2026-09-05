@@ -9,6 +9,7 @@ import {
     hostRejoin,
     openClue,
     resetBuzzer,
+    setControl,
     startGame,
 } from "../socket";
 import { socket } from "../socket";
@@ -103,6 +104,18 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
 
             <!-- Board -->
             <section v-else-if="game.phase === 'board'" class="space-y-2">
+                <p
+                    v-if="!game.state.control && game.players.length"
+                    class="rounded-lg bg-white/5 px-4 py-3 text-white/60"
+                >
+                    Kes alustab? Vali allolevast nimekirjast mängija.
+                </p>
+                <p v-else-if="game.controlPlayer" class="text-white/60">
+                    <span class="font-bold text-villak-gold">{{
+                        game.controlPlayer.name
+                    }}</span>
+                    valib järgmise küsimuse
+                </p>
                 <div
                     class="grid gap-2"
                     :style="{
@@ -207,12 +220,23 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
 
             <!-- Scoreboard -->
             <section class="mt-8 border-t border-white/10 pt-5">
+                <p class="mb-2 text-xs tracking-widest text-white/30 uppercase">
+                    Klõpsa mängijal, et anda talle valimisõigus
+                </p>
                 <ul class="flex flex-wrap gap-3">
                     <li
                         v-for="player in game.players"
                         :key="player.id"
-                        class="flex items-center gap-3 rounded-xl bg-white/5 px-4 py-3"
-                        :class="{ 'opacity-40': !player.connected }"
+                        role="button"
+                        tabindex="0"
+                        class="tap flex cursor-pointer items-center gap-3 rounded-xl bg-white/5 px-4 py-3 transition hover:bg-white/10"
+                        :class="{
+                            'opacity-40': !player.connected,
+                            'ring-2 ring-villak-gold':
+                                player.id === game.state.control,
+                        }"
+                        @click="run(() => setControl(player.id))"
+                        @keyup.enter="run(() => setControl(player.id))"
                     >
                         <span
                             class="size-2 rounded-full"
@@ -234,8 +258,14 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                             {{ player.score }}
                         </span>
                         <span
+                            v-if="player.id === game.state.control"
+                            class="text-xs tracking-wide text-villak-gold uppercase"
+                        >
+                            valib
+                        </span>
+                        <span
                             v-if="game.state?.lockedOut.includes(player.id)"
-                            class="text-xs uppercase text-red-400"
+                            class="text-xs text-red-400 uppercase"
                         >
                             blokeeritud
                         </span>

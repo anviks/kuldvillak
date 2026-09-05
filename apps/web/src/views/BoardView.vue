@@ -69,9 +69,18 @@ onMounted(() => {
             </section>
 
             <!-- Board -->
-            <section v-else class="flex-1">
+            <section v-else class="flex flex-1 flex-col">
+                <p
+                    v-if="game.controlPlayer"
+                    class="mb-4 text-center text-3xl font-bold"
+                >
+                    <span class="text-villak-gold">{{
+                        game.controlPlayer.name
+                    }}</span>
+                    valib
+                </p>
                 <div
-                    class="grid h-full gap-2"
+                    class="grid flex-1 gap-2"
                     :style="{
                         gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
                     }"
@@ -120,6 +129,9 @@ onMounted(() => {
                     :class="{
                         'ring-4 ring-villak-gold':
                             player.id === game.state.lockedBy,
+                        'ring-2 ring-villak-gold/50':
+                            player.id !== game.state.lockedBy &&
+                            player.id === game.state.control,
                     }"
                 >
                     <p class="text-xl font-semibold">{{ player.name }}</p>

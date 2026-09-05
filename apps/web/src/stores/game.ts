@@ -44,6 +44,14 @@ export const useGameStore = defineStore("game", () => {
             : null;
     });
 
+    /** Whose turn it is to pick the next clue, if anyone. */
+    const controlPlayer = computed(() => {
+        const id = state.value?.control;
+        return id
+            ? (state.value?.players.find((p) => p.id === id) ?? null)
+            : null;
+    });
+
     function setError(message: string | null) {
         error.value = message;
     }
@@ -56,6 +64,7 @@ export const useGameStore = defineStore("game", () => {
         phase,
         players,
         lockedPlayer,
+        controlPlayer,
         setError,
     };
 });
