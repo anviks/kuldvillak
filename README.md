@@ -43,7 +43,7 @@ discover mid-game with six people watching.
 ## How the realtime layer works
 
 - **Server is authoritative.** Clients never mutate game state optimistically; they
-  render whatever snapshot last arrived. The server broadcasts the *whole* room on
+  render whatever snapshot last arrived. The server broadcasts the _whole_ room on
   every change rather than diffing — rooms are tiny, and it removes any chance of a
   client drifting out of sync.
 - **The buzz race resolves in one handler.** Node runs `socket.on('buzz')` to
@@ -54,7 +54,7 @@ discover mid-game with six people watching.
 - **Answers never reach players.** The host socket gets a separate, richer snapshot;
   the board screen and phones receive the same state with `answer` stripped.
 - **Seats outlive connections.** iOS Safari suspends backgrounded pages, so a locked
-  phone *will* drop its socket — this is the normal path, not an edge case. Players
+  phone _will_ drop its socket — this is the normal path, not an edge case. Players
   are marked disconnected but keep their name and score for a 5-minute grace period,
   and the phone re-attaches with a token stored in `localStorage`.
 
@@ -79,9 +79,9 @@ Caddy v2 proxies WebSocket upgrades automatically; no extra config needed.
 tunnel: <tunnel-id>
 credentials-file: /home/andreas/.cloudflared/<tunnel-id>.json
 ingress:
-  - hostname: kuldvillak.example.com
-    service: http://127.0.0.1:8080
-  - service: http_status:404
+    - hostname: kuldvillak.example.com
+      service: http://127.0.0.1:8080
+    - service: http_status:404
 ```
 
 **systemd unit** (`/etc/systemd/system/kuldvillak.service`)
@@ -118,7 +118,7 @@ reachable at the Windows LAN address — phones just time out. The `Network:` UR
 prints (`172.24.x.x`) is WSL-internal, not a LAN address.
 
 Rather than punching holes through the Windows and Hyper-V firewalls, run Tailscale
-*inside* WSL. The phone then reaches the dev server over the tailnet, from anywhere —
+_inside_ WSL. The phone then reaches the dev server over the tailnet, from anywhere —
 including real mobile data, which is far closer to how people will actually play.
 
 ```bash
@@ -154,7 +154,7 @@ Vite rejects requests with an unrecognised `Host` header, so `.ts.net` is listed
 
 - **Latency is not representative.** WSL is behind NAT, so Tailscale may fail to make
   a direct connection and fall back to a DERP relay. Fine for checking that buzzing,
-  reconnection and wake lock behave; not a fair measure of how fast the buzzer *feels*.
+  reconnection and wake lock behave; not a fair measure of how fast the buzzer _feels_.
   Check `tailscale status` — a `relay` connection is slower than a `direct` one.
 - **Only port 5173 is needed.** Vite proxies `/socket.io` to `:3000` inside WSL, so the
   API port never crosses the VM boundary.

@@ -1,25 +1,25 @@
-import type { Server, Socket } from 'socket.io'
+import type { Server, Socket } from "socket.io";
 import {
-  AwardInput,
-  HostRejoinInput,
-  JoinRoomInput,
-  OpenClueInput,
-  RejoinInput,
-  type Board,
-  type ClientToServerEvents,
-  type Err,
-  type ServerToClientEvents,
-} from '@kuldvillak/shared'
-import { findClue, serialize, type Room, type RoomRegistry } from './rooms'
+    AwardInput,
+    HostRejoinInput,
+    JoinRoomInput,
+    OpenClueInput,
+    RejoinInput,
+    type Board,
+    type ClientToServerEvents,
+    type Err,
+    type ServerToClientEvents,
+} from "@kuldvillak/shared";
+import { findClue, serialize, type Room, type RoomRegistry } from "./rooms";
 
-type TypedServer = Server<ClientToServerEvents, ServerToClientEvents>
-type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>
+type TypedServer = Server<ClientToServerEvents, ServerToClientEvents>;
+type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
 
-const OK = { ok: true } as const
-const fail = (error: string): Err => ({ ok: false, error })
+const OK = { ok: true } as const;
+const fail = (error: string): Err => ({ ok: false, error });
 
-const roomChannel = (code: string) => `room:${code}`
-const hostChannel = (code: string) => `host:${code}`
+const roomChannel = (code: string) => `room:${code}`;
+const hostChannel = (code: string) => `host:${code}`;
 
 /**
  * Pushes a full snapshot to everyone in the room. The host gets a second,
@@ -27,228 +27,241 @@ const hostChannel = (code: string) => `host:${code}`
  * overlapping on the host's own socket.
  */
 export function broadcast(io: TypedServer, room: Room): void {
-  io.to(roomChannel(room.code))
-    .except(hostChannel(room.code))
-    .emit('state', serialize(room, false))
-  io.to(hostChannel(room.code)).emit('state', serialize(room, true))
+    io.to(roomChannel(room.code))
+        .except(hostChannel(room.code))
+        .emit("state", serialize(room, false));
+    io.to(hostChannel(room.code)).emit("state", serialize(room, true));
 }
 
 /** Ack callbacks are optional on the wire, so never call one blindly. */
 function reply<T>(cb: unknown, payload: T): void {
-  if (typeof cb === 'function') (cb as (p: T) => void)(payload)
+    if (typeof cb === "function") (cb as (p: T) => void)(payload);
 }
 
 export function registerHandlers(
-  io: TypedServer,
-  registry: RoomRegistry,
-  board: Board,
+    io: TypedServer,
+    registry: RoomRegistry,
+    board: Board,
 ): void {
-  io.on('connection', (socket: TypedSocket) => {
-    /** Resolves the room this socket hosts, or null if it isn't a host. */
-    const asHost = (): Room | null => registry.findHostBySocket(socket.id)
+    io.on("connection", (socket: TypedSocket) => {
+        /** Resolves the room this socket hosts, or null if it isn't a host. */
+        const asHost = (): Room | null => registry.findHostBySocket(socket.id);
 
-    socket.on('createRoom', (cb) => {
-      const room = registry.create(board)
-      room.hostSocketId = socket.id
-      socket.join(roomChannel(room.code))
-      socket.join(hostChannel(room.code))
-      reply(cb, { ...OK, code: room.code, hostToken: room.hostToken })
-      broadcast(io, room)
-    })
+        socket.on("createRoom", (cb) => {
+            const room = registry.create(board);
+            room.hostSocketId = socket.id;
+            socket.join(roomChannel(room.code));
+            socket.join(hostChannel(room.code));
+            reply(cb, { ...OK, code: room.code, hostToken: room.hostToken });
+            broadcast(io, room);
+        });
 
-    socket.on('hostRejoin', (input, cb) => {
-      const parsed = HostRejoinInput.safeParse(input)
-      if (!parsed.success) return reply(cb, fail('Vigane päring'))
+        socket.on("hostRejoin", (input, cb) => {
+            const parsed = HostRejoinInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane päring"));
 
-      const room = registry.get(parsed.data.code)
-      if (!room) return reply(cb, fail('Mängu ei leitud'))
-      if (room.hostToken !== parsed.data.hostToken) {
-        return reply(cb, fail('Vale võti'))
-      }
+            const room = registry.get(parsed.data.code);
+            if (!room) return reply(cb, fail("Mängu ei leitud"));
+            if (room.hostToken !== parsed.data.hostToken) {
+                return reply(cb, fail("Vale võti"));
+            }
 
-      room.hostSocketId = socket.id
-      socket.join(roomChannel(room.code))
-      socket.join(hostChannel(room.code))
-      reply(cb, OK)
-      broadcast(io, room)
-    })
+            room.hostSocketId = socket.id;
+            socket.join(roomChannel(room.code));
+            socket.join(hostChannel(room.code));
+            reply(cb, OK);
+            broadcast(io, room);
+        });
 
-    socket.on('joinRoom', (input, cb) => {
-      const parsed = JoinRoomInput.safeParse(input)
-      if (!parsed.success) return reply(cb, fail('Vigane nimi või kood'))
+        socket.on("joinRoom", (input, cb) => {
+            const parsed = JoinRoomInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane nimi või kood"));
 
-      const room = registry.get(parsed.data.code)
-      if (!room) return reply(cb, fail('Mängu ei leitud'))
+            const room = registry.get(parsed.data.code);
+            if (!room) return reply(cb, fail("Mängu ei leitud"));
 
-      const player = registry.addPlayer(room, parsed.data.name, socket.id)
-      socket.join(roomChannel(room.code))
-      reply(cb, { ...OK, playerId: player.id, token: player.token })
-      broadcast(io, room)
-    })
+            const player = registry.addPlayer(
+                room,
+                parsed.data.name,
+                socket.id,
+            );
+            socket.join(roomChannel(room.code));
+            reply(cb, { ...OK, playerId: player.id, token: player.token });
+            broadcast(io, room);
+        });
 
-    socket.on('rejoin', (input, cb) => {
-      const parsed = RejoinInput.safeParse(input)
-      if (!parsed.success) return reply(cb, fail('Vigane päring'))
+        socket.on("rejoin", (input, cb) => {
+            const parsed = RejoinInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane päring"));
 
-      const room = registry.get(parsed.data.code)
-      if (!room) return reply(cb, fail('Mängu ei leitud'))
+            const room = registry.get(parsed.data.code);
+            if (!room) return reply(cb, fail("Mängu ei leitud"));
 
-      const player = room.players.get(parsed.data.playerId)
-      if (!player || player.token !== parsed.data.token) {
-        return reply(cb, fail('Koht on aegunud'))
-      }
+            const player = room.players.get(parsed.data.playerId);
+            if (!player || player.token !== parsed.data.token) {
+                return reply(cb, fail("Koht on aegunud"));
+            }
 
-      registry.reattach(room, player, socket.id)
-      socket.join(roomChannel(room.code))
-      reply(cb, OK)
-      broadcast(io, room)
-    })
+            registry.reattach(room, player, socket.id);
+            socket.join(roomChannel(room.code));
+            reply(cb, OK);
+            broadcast(io, room);
+        });
 
-    socket.on('watchRoom', (input, cb) => {
-      const code = String(input?.code ?? '').toUpperCase()
-      const room = registry.get(code)
-      if (!room) return reply(cb, fail('Mängu ei leitud'))
+        socket.on("watchRoom", (input, cb) => {
+            const code = String(input?.code ?? "").toUpperCase();
+            const room = registry.get(code);
+            if (!room) return reply(cb, fail("Mängu ei leitud"));
 
-      socket.join(roomChannel(room.code))
-      reply(cb, OK)
-      socket.emit('state', serialize(room, false))
-    })
+            socket.join(roomChannel(room.code));
+            reply(cb, OK);
+            socket.emit("state", serialize(room, false));
+        });
 
-    socket.on('startGame', (cb) => {
-      const room = asHost()
-      if (!room) return reply(cb, fail('Ainult juht saab mängu alustada'))
+        socket.on("startGame", (cb) => {
+            const room = asHost();
+            if (!room)
+                return reply(cb, fail("Ainult juht saab mängu alustada"));
 
-      room.phase = 'board'
-      room.lastActivity = Date.now()
-      reply(cb, OK)
-      broadcast(io, room)
-    })
+            room.phase = "board";
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            broadcast(io, room);
+        });
 
-    socket.on('openClue', (input, cb) => {
-      const room = asHost()
-      if (!room) return reply(cb, fail('Ainult juht saab küsimuse avada'))
-      if (room.phase !== 'board') return reply(cb, fail('Küsimus on juba avatud'))
+        socket.on("openClue", (input, cb) => {
+            const room = asHost();
+            if (!room)
+                return reply(cb, fail("Ainult juht saab küsimuse avada"));
+            if (room.phase !== "board")
+                return reply(cb, fail("Küsimus on juba avatud"));
 
-      const parsed = OpenClueInput.safeParse(input)
-      if (!parsed.success) return reply(cb, fail('Vigane küsimus'))
-      if (!findClue(room, parsed.data.clueId)) {
-        return reply(cb, fail('Küsimust ei leitud'))
-      }
-      if (room.used.has(parsed.data.clueId)) {
-        return reply(cb, fail('Küsimus on juba mängitud'))
-      }
+            const parsed = OpenClueInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane küsimus"));
+            if (!findClue(room, parsed.data.clueId)) {
+                return reply(cb, fail("Küsimust ei leitud"));
+            }
+            if (room.used.has(parsed.data.clueId)) {
+                return reply(cb, fail("Küsimus on juba mängitud"));
+            }
 
-      room.activeClueId = parsed.data.clueId
-      room.phase = 'clueOpen'
-      room.lockedBy = null
-      room.lockedOut.clear()
-      room.lastActivity = Date.now()
-      reply(cb, OK)
-      broadcast(io, room)
-    })
+            room.activeClueId = parsed.data.clueId;
+            room.phase = "clueOpen";
+            room.lockedBy = null;
+            room.lockedOut.clear();
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            broadcast(io, room);
+        });
 
-    socket.on('closeClue', (cb) => {
-      const room = asHost()
-      if (!room) return reply(cb, fail('Ainult juht saab küsimuse sulgeda'))
-      if (!room.activeClueId) return reply(cb, fail('Ükski küsimus pole avatud'))
+        socket.on("closeClue", (cb) => {
+            const room = asHost();
+            if (!room)
+                return reply(cb, fail("Ainult juht saab küsimuse sulgeda"));
+            if (!room.activeClueId)
+                return reply(cb, fail("Ükski küsimus pole avatud"));
 
-      room.used.add(room.activeClueId)
-      room.activeClueId = null
-      room.phase = 'board'
-      room.lockedBy = null
-      room.lockedOut.clear()
-      room.lastActivity = Date.now()
-      reply(cb, OK)
-      broadcast(io, room)
-    })
+            room.used.add(room.activeClueId);
+            room.activeClueId = null;
+            room.phase = "board";
+            room.lockedBy = null;
+            room.lockedOut.clear();
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            broadcast(io, room);
+        });
 
-    socket.on('award', (input, cb) => {
-      const room = asHost()
-      if (!room) return reply(cb, fail('Ainult juht saab punkte anda'))
-      if (room.phase !== 'locked' || !room.lockedBy) {
-        return reply(cb, fail('Keegi pole vastamas'))
-      }
+        socket.on("award", (input, cb) => {
+            const room = asHost();
+            if (!room) return reply(cb, fail("Ainult juht saab punkte anda"));
+            if (room.phase !== "locked" || !room.lockedBy) {
+                return reply(cb, fail("Keegi pole vastamas"));
+            }
 
-      const parsed = AwardInput.safeParse(input)
-      if (!parsed.success) return reply(cb, fail('Vigane päring'))
+            const parsed = AwardInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane päring"));
 
-      const player = room.players.get(room.lockedBy)
-      const found = room.activeClueId ? findClue(room, room.activeClueId) : null
-      if (!player || !found) return reply(cb, fail('Mängija või küsimus puudub'))
+            const player = room.players.get(room.lockedBy);
+            const found = room.activeClueId
+                ? findClue(room, room.activeClueId)
+                : null;
+            if (!player || !found)
+                return reply(cb, fail("Mängija või küsimus puudub"));
 
-      if (parsed.data.correct) {
-        player.score += found.clue.value
-        room.used.add(found.clue.id)
-        room.activeClueId = null
-        room.phase = 'board'
-        room.lockedBy = null
-        room.lockedOut.clear()
-      } else {
-        // Wrong answer: the clue stays open and everyone else can still buzz.
-        player.score -= found.clue.value
-        room.lockedOut.add(player.id)
-        room.lockedBy = null
-        room.phase = 'clueOpen'
-      }
+            if (parsed.data.correct) {
+                player.score += found.clue.value;
+                room.used.add(found.clue.id);
+                room.activeClueId = null;
+                room.phase = "board";
+                room.lockedBy = null;
+                room.lockedOut.clear();
+            } else {
+                // Wrong answer: the clue stays open and everyone else can still buzz.
+                player.score -= found.clue.value;
+                room.lockedOut.add(player.id);
+                room.lockedBy = null;
+                room.phase = "clueOpen";
+            }
 
-      room.lastActivity = Date.now()
-      reply(cb, OK)
-      broadcast(io, room)
-    })
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            broadcast(io, room);
+        });
 
-    socket.on('resetBuzzer', (cb) => {
-      const room = asHost()
-      if (!room) return reply(cb, fail('Ainult juht saab nuppe lähtestada'))
-      if (room.phase !== 'clueOpen' && room.phase !== 'locked') {
-        return reply(cb, fail('Ükski küsimus pole avatud'))
-      }
+        socket.on("resetBuzzer", (cb) => {
+            const room = asHost();
+            if (!room)
+                return reply(cb, fail("Ainult juht saab nuppe lähtestada"));
+            if (room.phase !== "clueOpen" && room.phase !== "locked") {
+                return reply(cb, fail("Ükski küsimus pole avatud"));
+            }
 
-      // The "something went wrong, re-arm everyone" button: drops the current
-      // lock and clears lockouts so the whole table can buzz again.
-      room.lockedBy = null
-      room.lockedOut.clear()
-      room.phase = 'clueOpen'
-      room.lastActivity = Date.now()
-      reply(cb, OK)
-      broadcast(io, room)
-    })
+            // The "something went wrong, re-arm everyone" button: drops the current
+            // lock and clears lockouts so the whole table can buzz again.
+            room.lockedBy = null;
+            room.lockedOut.clear();
+            room.phase = "clueOpen";
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            broadcast(io, room);
+        });
 
-    socket.on('buzz', () => {
-      const found = registry.findBySocket(socket.id)
-      if (!found) return
-      const { room, player } = found
+        socket.on("buzz", () => {
+            const found = registry.findBySocket(socket.id);
+            if (!found) return;
+            const { room, player } = found;
 
-      // The whole race resolves here. Node runs this handler to completion
-      // before touching another socket's buzz, so the first invocation to see
-      // `clueOpen` wins and every later one falls out on the phase check --
-      // no locking needed, and arrival order at the server decides it.
-      if (room.phase !== 'clueOpen') return
-      if (room.lockedOut.has(player.id)) return
+            // The whole race resolves here. Node runs this handler to completion
+            // before touching another socket's buzz, so the first invocation to see
+            // `clueOpen` wins and every later one falls out on the phase check --
+            // no locking needed, and arrival order at the server decides it.
+            if (room.phase !== "clueOpen") return;
+            if (room.lockedOut.has(player.id)) return;
 
-      room.phase = 'locked'
-      room.lockedBy = player.id
-      room.lastActivity = Date.now()
+            room.phase = "locked";
+            room.lockedBy = player.id;
+            room.lastActivity = Date.now();
 
-      io.to(roomChannel(room.code)).emit('locked', {
-        playerId: player.id,
-        name: player.name,
-      })
-      broadcast(io, room)
-    })
+            io.to(roomChannel(room.code)).emit("locked", {
+                playerId: player.id,
+                name: player.name,
+            });
+            broadcast(io, room);
+        });
 
-    socket.on('disconnect', () => {
-      const hosted = asHost()
-      if (hosted) {
-        hosted.hostSocketId = null
-        broadcast(io, hosted)
-      }
+        socket.on("disconnect", () => {
+            const hosted = asHost();
+            if (hosted) {
+                hosted.hostSocketId = null;
+                broadcast(io, hosted);
+            }
 
-      const found = registry.findBySocket(socket.id)
-      if (found) {
-        const { room, player } = found
-        registry.holdSeat(room, player, () => broadcast(io, room))
-        broadcast(io, room)
-      }
-    })
-  })
+            const found = registry.findBySocket(socket.id);
+            if (found) {
+                const { room, player } = found;
+                registry.holdSeat(room, player, () => broadcast(io, room));
+                broadcast(io, room);
+            }
+        });
+    });
 }

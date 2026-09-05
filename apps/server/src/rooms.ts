@@ -1,226 +1,228 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID } from "node:crypto";
 import {
-  generateRoomCode,
-  type ActiveClue,
-  type Board,
-  type Category,
-  type Clue,
-  type GameState,
-  type Phase,
-} from '@kuldvillak/shared'
+    generateRoomCode,
+    type ActiveClue,
+    type Board,
+    type Category,
+    type Clue,
+    type GameState,
+    type Phase,
+} from "@kuldvillak/shared";
 
 /**
  * How long a disconnected player's seat (name and score) is held open.
  * A backgrounded phone drops its socket -- on iOS Safari this is the normal
  * path, not an edge case -- so seats must outlive connections.
  */
-export const PLAYER_GRACE_MS = 5 * 60_000
+export const PLAYER_GRACE_MS = 5 * 60_000;
 
 /** Rooms with no activity at all for this long are swept away. */
-export const ROOM_IDLE_MS = 6 * 60 * 60_000
+export const ROOM_IDLE_MS = 6 * 60 * 60_000;
 
 export interface PlayerRecord {
-  id: string
-  name: string
-  score: number
-  /** Secret held by the phone in localStorage; proves seat ownership on rejoin. */
-  token: string
-  socketId: string | null
-  graceTimer: NodeJS.Timeout | null
+    id: string;
+    name: string;
+    score: number;
+    /** Secret held by the phone in localStorage; proves seat ownership on rejoin. */
+    token: string;
+    socketId: string | null;
+    graceTimer: NodeJS.Timeout | null;
 }
 
 export interface Room {
-  code: string
-  hostToken: string
-  hostSocketId: string | null
-  board: Board
-  players: Map<string, PlayerRecord>
-  phase: Phase
-  activeClueId: string | null
-  lockedBy: string | null
-  /** Players who got this clue wrong; cleared when the clue closes. */
-  lockedOut: Set<string>
-  /** Clue ids already played. */
-  used: Set<string>
-  lastActivity: number
+    code: string;
+    hostToken: string;
+    hostSocketId: string | null;
+    board: Board;
+    players: Map<string, PlayerRecord>;
+    phase: Phase;
+    activeClueId: string | null;
+    lockedBy: string | null;
+    /** Players who got this clue wrong; cleared when the clue closes. */
+    lockedOut: Set<string>;
+    /** Clue ids already played. */
+    used: Set<string>;
+    lastActivity: number;
 }
 
 export function findClue(
-  room: Room,
-  clueId: string,
+    room: Room,
+    clueId: string,
 ): { clue: Clue; category: Category } | null {
-  for (const category of room.board.categories) {
-    const clue = category.clues.find((c) => c.id === clueId)
-    if (clue) return { clue, category }
-  }
-  return null
+    for (const category of room.board.categories) {
+        const clue = category.clues.find((c) => c.id === clueId);
+        if (clue) return { clue, category };
+    }
+    return null;
 }
 
 export function serialize(room: Room, isHost: boolean): GameState {
-  let activeClue: ActiveClue | null = null
-  if (room.activeClueId) {
-    const found = findClue(room, room.activeClueId)
-    if (found) {
-      activeClue = {
-        id: found.clue.id,
-        value: found.clue.value,
-        categoryTitle: found.category.title,
-        question: found.clue.question,
-        // The answer never leaves the server except to the host socket.
-        ...(isHost ? { answer: found.clue.answer } : {}),
-      }
+    let activeClue: ActiveClue | null = null;
+    if (room.activeClueId) {
+        const found = findClue(room, room.activeClueId);
+        if (found) {
+            activeClue = {
+                id: found.clue.id,
+                value: found.clue.value,
+                categoryTitle: found.category.title,
+                question: found.clue.question,
+                // The answer never leaves the server except to the host socket.
+                ...(isHost ? { answer: found.clue.answer } : {}),
+            };
+        }
     }
-  }
 
-  return {
-    code: room.code,
-    phase: room.phase,
-    boardTitle: room.board.title,
-    categories: room.board.categories.map((category) => ({
-      id: category.id,
-      title: category.title,
-      clues: category.clues.map((clue) => ({
-        id: clue.id,
-        value: clue.value,
-        used: room.used.has(clue.id),
-      })),
-    })),
-    players: [...room.players.values()].map((p) => ({
-      id: p.id,
-      name: p.name,
-      score: p.score,
-      connected: p.socketId !== null,
-    })),
-    activeClue,
-    lockedBy: room.lockedBy,
-    lockedOut: [...room.lockedOut],
-    isHost,
-  }
+    return {
+        code: room.code,
+        phase: room.phase,
+        boardTitle: room.board.title,
+        categories: room.board.categories.map((category) => ({
+            id: category.id,
+            title: category.title,
+            clues: category.clues.map((clue) => ({
+                id: clue.id,
+                value: clue.value,
+                used: room.used.has(clue.id),
+            })),
+        })),
+        players: [...room.players.values()].map((p) => ({
+            id: p.id,
+            name: p.name,
+            score: p.score,
+            connected: p.socketId !== null,
+        })),
+        activeClue,
+        lockedBy: room.lockedBy,
+        lockedOut: [...room.lockedOut],
+        isHost,
+    };
 }
 
 export class RoomRegistry {
-  private rooms = new Map<string, Room>()
-  private sweeper: NodeJS.Timeout | null = null
+    private rooms = new Map<string, Room>();
+    private sweeper: NodeJS.Timeout | null = null;
 
-  create(board: Board): Room {
-    let code = generateRoomCode()
-    while (this.rooms.has(code)) code = generateRoomCode()
+    create(board: Board): Room {
+        let code = generateRoomCode();
+        while (this.rooms.has(code)) code = generateRoomCode();
 
-    const room: Room = {
-      code,
-      hostToken: randomUUID(),
-      hostSocketId: null,
-      board,
-      players: new Map(),
-      phase: 'lobby',
-      activeClueId: null,
-      lockedBy: null,
-      lockedOut: new Set(),
-      used: new Set(),
-      lastActivity: Date.now(),
+        const room: Room = {
+            code,
+            hostToken: randomUUID(),
+            hostSocketId: null,
+            board,
+            players: new Map(),
+            phase: "lobby",
+            activeClueId: null,
+            lockedBy: null,
+            lockedOut: new Set(),
+            used: new Set(),
+            lastActivity: Date.now(),
+        };
+        this.rooms.set(code, room);
+        return room;
     }
-    this.rooms.set(code, room)
-    return room
-  }
 
-  get(code: string): Room | undefined {
-    return this.rooms.get(code)
-  }
-
-  addPlayer(room: Room, name: string, socketId: string): PlayerRecord {
-    const player: PlayerRecord = {
-      id: randomUUID(),
-      name,
-      score: 0,
-      token: randomUUID(),
-      socketId,
-      graceTimer: null,
+    get(code: string): Room | undefined {
+        return this.rooms.get(code);
     }
-    room.players.set(player.id, player)
-    room.lastActivity = Date.now()
-    return player
-  }
 
-  /** Reattaches a returning phone to its existing seat. */
-  reattach(room: Room, player: PlayerRecord, socketId: string): void {
-    if (player.graceTimer) {
-      clearTimeout(player.graceTimer)
-      player.graceTimer = null
+    addPlayer(room: Room, name: string, socketId: string): PlayerRecord {
+        const player: PlayerRecord = {
+            id: randomUUID(),
+            name,
+            score: 0,
+            token: randomUUID(),
+            socketId,
+            graceTimer: null,
+        };
+        room.players.set(player.id, player);
+        room.lastActivity = Date.now();
+        return player;
     }
-    player.socketId = socketId
-    room.lastActivity = Date.now()
-  }
 
-  /**
-   * Marks a player disconnected but keeps the seat until the grace period
-   * expires, so a dropped connection never costs anyone their score.
-   */
-  holdSeat(room: Room, player: PlayerRecord, onExpire: () => void): void {
-    player.socketId = null
-    if (player.graceTimer) clearTimeout(player.graceTimer)
-    player.graceTimer = setTimeout(() => {
-      room.players.delete(player.id)
-      room.lockedOut.delete(player.id)
-      if (room.lockedBy === player.id) {
-        room.lockedBy = null
-        if (room.phase === 'locked') room.phase = 'clueOpen'
-      }
-      onExpire()
-    }, PLAYER_GRACE_MS)
-    player.graceTimer.unref()
-  }
-
-  findBySocket(socketId: string): { room: Room; player: PlayerRecord } | null {
-    for (const room of this.rooms.values()) {
-      for (const player of room.players.values()) {
-        if (player.socketId === socketId) return { room, player }
-      }
-    }
-    return null
-  }
-
-  findHostBySocket(socketId: string): Room | null {
-    for (const room of this.rooms.values()) {
-      if (room.hostSocketId === socketId) return room
-    }
-    return null
-  }
-
-  startSweeper(): void {
-    if (this.sweeper) return
-    this.sweeper = setInterval(() => {
-      const cutoff = Date.now() - ROOM_IDLE_MS
-      for (const [code, room] of this.rooms) {
-        const live =
-          room.hostSocketId !== null ||
-          [...room.players.values()].some((p) => p.socketId !== null)
-        if (!live && room.lastActivity < cutoff) {
-          for (const player of room.players.values()) {
-            if (player.graceTimer) clearTimeout(player.graceTimer)
-          }
-          this.rooms.delete(code)
+    /** Reattaches a returning phone to its existing seat. */
+    reattach(room: Room, player: PlayerRecord, socketId: string): void {
+        if (player.graceTimer) {
+            clearTimeout(player.graceTimer);
+            player.graceTimer = null;
         }
-      }
-    }, 60_000)
-    this.sweeper.unref()
-  }
-
-  stopSweeper(): void {
-    if (this.sweeper) clearInterval(this.sweeper)
-    this.sweeper = null
-  }
-
-  /** Test/shutdown helper: drops every room and its pending timers. */
-  clear(): void {
-    for (const room of this.rooms.values()) {
-      for (const player of room.players.values()) {
-        if (player.graceTimer) clearTimeout(player.graceTimer)
-      }
+        player.socketId = socketId;
+        room.lastActivity = Date.now();
     }
-    this.rooms.clear()
-  }
 
-  get size(): number {
-    return this.rooms.size
-  }
+    /**
+     * Marks a player disconnected but keeps the seat until the grace period
+     * expires, so a dropped connection never costs anyone their score.
+     */
+    holdSeat(room: Room, player: PlayerRecord, onExpire: () => void): void {
+        player.socketId = null;
+        if (player.graceTimer) clearTimeout(player.graceTimer);
+        player.graceTimer = setTimeout(() => {
+            room.players.delete(player.id);
+            room.lockedOut.delete(player.id);
+            if (room.lockedBy === player.id) {
+                room.lockedBy = null;
+                if (room.phase === "locked") room.phase = "clueOpen";
+            }
+            onExpire();
+        }, PLAYER_GRACE_MS);
+        player.graceTimer.unref();
+    }
+
+    findBySocket(
+        socketId: string,
+    ): { room: Room; player: PlayerRecord } | null {
+        for (const room of this.rooms.values()) {
+            for (const player of room.players.values()) {
+                if (player.socketId === socketId) return { room, player };
+            }
+        }
+        return null;
+    }
+
+    findHostBySocket(socketId: string): Room | null {
+        for (const room of this.rooms.values()) {
+            if (room.hostSocketId === socketId) return room;
+        }
+        return null;
+    }
+
+    startSweeper(): void {
+        if (this.sweeper) return;
+        this.sweeper = setInterval(() => {
+            const cutoff = Date.now() - ROOM_IDLE_MS;
+            for (const [code, room] of this.rooms) {
+                const live =
+                    room.hostSocketId !== null ||
+                    [...room.players.values()].some((p) => p.socketId !== null);
+                if (!live && room.lastActivity < cutoff) {
+                    for (const player of room.players.values()) {
+                        if (player.graceTimer) clearTimeout(player.graceTimer);
+                    }
+                    this.rooms.delete(code);
+                }
+            }
+        }, 60_000);
+        this.sweeper.unref();
+    }
+
+    stopSweeper(): void {
+        if (this.sweeper) clearInterval(this.sweeper);
+        this.sweeper = null;
+    }
+
+    /** Test/shutdown helper: drops every room and its pending timers. */
+    clear(): void {
+        for (const room of this.rooms.values()) {
+            for (const player of room.players.values()) {
+                if (player.graceTimer) clearTimeout(player.graceTimer);
+            }
+        }
+        this.rooms.clear();
+    }
+
+    get size(): number {
+        return this.rooms.size;
+    }
 }

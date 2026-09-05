@@ -1,50 +1,61 @@
-import { computed, ref } from 'vue'
-import { defineStore } from 'pinia'
-import type { GameState } from '@kuldvillak/shared'
-import { socket } from '../socket'
+import { computed, ref } from "vue";
+import { defineStore } from "pinia";
+import type { GameState } from "@kuldvillak/shared";
+import { socket } from "../socket";
 
 /**
  * Single client-side source of truth, fed entirely by server snapshots.
  * Nothing here mutates game state optimistically -- the server decides, the
  * UI renders whatever last arrived.
  */
-export const useGameStore = defineStore('game', () => {
-  const state = ref<GameState | null>(null)
-  const connected = ref(socket.connected)
-  const lastBuzz = ref<{ playerId: string; name: string } | null>(null)
-  const error = ref<string | null>(null)
+export const useGameStore = defineStore("game", () => {
+    const state = ref<GameState | null>(null);
+    const connected = ref(socket.connected);
+    const lastBuzz = ref<{ playerId: string; name: string } | null>(null);
+    const error = ref<string | null>(null);
 
-  socket.on('connect', () => {
-    connected.value = true
-  })
-  socket.on('disconnect', () => {
-    connected.value = false
-  })
-  socket.on('state', (next) => {
-    state.value = next
-  })
-  socket.on('locked', (payload) => {
-    lastBuzz.value = payload
-  })
-  socket.on('errorMessage', (payload) => {
-    error.value = payload.message
-  })
+    socket.on("connect", () => {
+        connected.value = true;
+    });
+    socket.on("disconnect", () => {
+        connected.value = false;
+    });
+    socket.on("state", (next) => {
+        state.value = next;
+    });
+    socket.on("locked", (payload) => {
+        lastBuzz.value = payload;
+    });
+    socket.on("errorMessage", (payload) => {
+        error.value = payload.message;
+    });
 
-  const phase = computed(() => state.value?.phase ?? 'lobby')
+    const phase = computed(() => state.value?.phase ?? "lobby");
 
-  /** Scoreboard order, highest first. */
-  const players = computed(() =>
-    [...(state.value?.players ?? [])].sort((a, b) => b.score - a.score),
-  )
+    /** Scoreboard order, highest first. */
+    const players = computed(() =>
+        [...(state.value?.players ?? [])].sort((a, b) => b.score - a.score),
+    );
 
-  const lockedPlayer = computed(() => {
-    const id = state.value?.lockedBy
-    return id ? (state.value?.players.find((p) => p.id === id) ?? null) : null
-  })
+    const lockedPlayer = computed(() => {
+        const id = state.value?.lockedBy;
+        return id
+            ? (state.value?.players.find((p) => p.id === id) ?? null)
+            : null;
+    });
 
-  function setError(message: string | null) {
-    error.value = message
-  }
+    function setError(message: string | null) {
+        error.value = message;
+    }
 
-  return { state, connected, lastBuzz, error, phase, players, lockedPlayer, setError }
-})
+    return {
+        state,
+        connected,
+        lastBuzz,
+        error,
+        phase,
+        players,
+        lockedPlayer,
+        setError,
+    };
+});

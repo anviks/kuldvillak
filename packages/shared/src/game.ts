@@ -17,52 +17,52 @@
  * Buzzes are only ever accepted in `clueOpen`, and the move to `locked` is the
  * guard that makes the race safe -- see resolveBuzz in the server.
  */
-export type Phase = 'lobby' | 'board' | 'clueOpen' | 'locked'
+export type Phase = "lobby" | "board" | "clueOpen" | "locked";
 
 /** Ambiguous glyphs are omitted: no I/1, no O/0. Codes get read aloud. */
-export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-export const ROOM_CODE_LENGTH = 4
+export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export const ROOM_CODE_LENGTH = 4;
 
-export const MAX_NAME_LENGTH = 20
+export const MAX_NAME_LENGTH = 20;
 
 export interface Clue {
-  id: string
-  value: number
-  question: string
-  answer: string
+    id: string;
+    value: number;
+    question: string;
+    answer: string;
 }
 
 export interface Category {
-  id: string
-  title: string
-  clues: Clue[]
+    id: string;
+    title: string;
+    clues: Clue[];
 }
 
 export interface Board {
-  id: string
-  title: string
-  categories: Category[]
+    id: string;
+    title: string;
+    categories: Category[];
 }
 
 export interface Player {
-  id: string
-  name: string
-  score: number
-  /** False while the socket is gone but the seat is still being held open. */
-  connected: boolean
+    id: string;
+    name: string;
+    score: number;
+    /** False while the socket is gone but the seat is still being held open. */
+    connected: boolean;
 }
 
 /** A board cell as the clients see it -- never carries question or answer text. */
 export interface PublicClue {
-  id: string
-  value: number
-  used: boolean
+    id: string;
+    value: number;
+    used: boolean;
 }
 
 export interface PublicCategory {
-  id: string
-  title: string
-  clues: PublicClue[]
+    id: string;
+    title: string;
+    clues: PublicClue[];
 }
 
 /**
@@ -70,11 +70,11 @@ export interface PublicCategory {
  * of the state; the board screen and the phones never receive it.
  */
 export interface ActiveClue {
-  id: string
-  value: number
-  categoryTitle: string
-  question: string
-  answer?: string
+    id: string;
+    value: number;
+    categoryTitle: string;
+    question: string;
+    answer?: string;
 }
 
 /**
@@ -83,34 +83,34 @@ export interface ActiveClue {
  * client drifting out of sync mid-game.
  */
 export interface GameState {
-  code: string
-  phase: Phase
-  boardTitle: string
-  categories: PublicCategory[]
-  players: Player[]
-  activeClue: ActiveClue | null
-  /** Player who currently holds the buzzer lock, if any. */
-  lockedBy: string | null
-  /** Players who already answered this clue wrong and cannot buzz again. */
-  lockedOut: string[]
-  /** True only in the copy sent to the host socket. */
-  isHost: boolean
+    code: string;
+    phase: Phase;
+    boardTitle: string;
+    categories: PublicCategory[];
+    players: Player[];
+    activeClue: ActiveClue | null;
+    /** Player who currently holds the buzzer lock, if any. */
+    lockedBy: string | null;
+    /** Players who already answered this clue wrong and cannot buzz again. */
+    lockedOut: string[];
+    /** True only in the copy sent to the host socket. */
+    isHost: boolean;
 }
 
 export function generateRoomCode(length = ROOM_CODE_LENGTH): string {
-  let code = ''
-  for (let i = 0; i < length; i++) {
-    const index = Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)
-    code += ROOM_CODE_ALPHABET[index]
-  }
-  return code
+    let code = "";
+    for (let i = 0; i < length; i++) {
+        const index = Math.floor(Math.random() * ROOM_CODE_ALPHABET.length);
+        code += ROOM_CODE_ALPHABET[index];
+    }
+    return code;
 }
 
 /** Uppercases and strips anything a phone keyboard might have added. */
 export function normalizeRoomCode(input: string): string {
-  return input
-    .toUpperCase()
-    .split('')
-    .filter((c) => ROOM_CODE_ALPHABET.includes(c))
-    .join('')
+    return input
+        .toUpperCase()
+        .split("")
+        .filter((c) => ROOM_CODE_ALPHABET.includes(c))
+        .join("");
 }

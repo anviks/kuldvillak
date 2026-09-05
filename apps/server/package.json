@@ -1,24 +1,24 @@
 {
-  "name": "@kuldvillak/server",
-  "version": "0.0.0",
-  "private": true,
-  "type": "module",
-  "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "start": "NODE_ENV=production tsx src/index.ts",
-    "test": "vitest run"
-  },
-  "dependencies": {
-    "@fastify/static": "^10.1.3",
-    "@kuldvillak/shared": "workspace:*",
-    "fastify": "^5.12.3",
-    "socket.io": "^4.8.3",
-    "zod": "^4.5.4"
-  },
-  "devDependencies": {
-    "@types/node": "^26.4.1",
-    "socket.io-client": "^4.8.3",
-    "tsx": "^4.23.13",
-    "vitest": "^5.0.0"
-  }
+    "name": "@kuldvillak/server",
+    "version": "0.0.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "tsx watch src/index.ts",
+        "start": "NODE_ENV=production tsx src/index.ts",
+        "test": "vitest run"
+    },
+    "dependencies": {
+        "@fastify/static": "^10.1.3",
+        "@kuldvillak/shared": "workspace:*",
+        "fastify": "^5.12.3",
+        "socket.io": "^4.8.3",
+        "zod": "^4.5.4"
+    },
+    "devDependencies": {
+        "@types/node": "^26.4.1",
+        "socket.io-client": "^4.8.3",
+        "tsx": "^4.23.13",
+        "vitest": "^5.0.0"
+    }
 }
