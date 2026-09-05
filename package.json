@@ -1,0 +1,15 @@
+{
+  "name": "kuldvillak",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "build": "pnpm --filter @kuldvillak/web build",
+    "start": "pnpm --filter @kuldvillak/server start",
+    "test": "pnpm --recursive test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

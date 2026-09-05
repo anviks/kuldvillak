@@ -1,0 +1,7 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# esbuild fetches its native binary in a postinstall; Vite cannot build without it.
+allowBuilds:
+  esbuild: true
