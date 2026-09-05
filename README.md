@@ -1,0 +1,168 @@
+# Kuldvillak
+
+A JeopardyLabs-style quiz game where **players buzz in from their own phones**.
+Host runs the board on a laptop, the projector shows a read-only screen, and everyone
+else joins by scanning a QR code.
+
+Milestone 1 (current): the end-to-end buzzer loop on a hardcoded placeholder board.
+Board authoring, SQLite persistence and the actual Kuldvillak rules come next.
+
+## Quick start
+
+```bash
+pnpm install
+pnpm dev
+```
+
+- Host console: http://localhost:5173 → "Alusta uut mängu"
+- Projector screen: `/board/<CODE>` (linked from the host console)
+- Phone buzzer: `/play/<CODE>` (QR code on both screens)
+
+Vite serves the app on `:5173` and proxies `/socket.io` to the API on `:3000`, so
+everything is one origin in dev exactly as it is in production. `pnpm dev` binds to
+the LAN, so phones on the same wifi can reach `http://<your-ip>:5173` directly.
+
+```bash
+pnpm test     # server integration tests (buzz race, rejoin, host authority)
+pnpm build    # builds the Vue app into apps/web/dist
+pnpm start    # serves API + built app from a single process on :3000
+```
+
+## Layout
+
+```
+packages/shared/     zod schemas + domain types imported by BOTH sides
+apps/server/         Fastify + Socket.IO; rooms live in memory
+apps/web/            Vue 3 + Vite + Tailwind; three surfaces (host/board/play)
+```
+
+`packages/shared` is the reason the server is TypeScript: every socket message is
+defined exactly once, so a renamed field is a compile error rather than a bug you
+discover mid-game with six people watching.
+
+## How the realtime layer works
+
+- **Server is authoritative.** Clients never mutate game state optimistically; they
+  render whatever snapshot last arrived. The server broadcasts the *whole* room on
+  every change rather than diffing — rooms are tiny, and it removes any chance of a
+  client drifting out of sync.
+- **The buzz race resolves in one handler.** Node runs `socket.on('buzz')` to
+  completion before touching another socket, so the first invocation to observe
+  `phase === 'clueOpen'` wins and every later one falls out on the phase check. No
+  locking, and arrival order at the server decides it. `resolveBuzz` is deliberately
+  a small seam so RTT-compensated fair timing can replace it later.
+- **Answers never reach players.** The host socket gets a separate, richer snapshot;
+  the board screen and phones receive the same state with `answer` stripped.
+- **Seats outlive connections.** iOS Safari suspends backgrounded pages, so a locked
+  phone *will* drop its socket — this is the normal path, not an edge case. Players
+  are marked disconnected but keep their name and score for a 5-minute grace period,
+  and the phone re-attaches with a token stored in `localStorage`.
+
+## Deployment (Cloudflare Tunnel + Caddy)
+
+```
+phone ──TLS──▶ Cloudflare edge ──▶ cloudflared ──▶ Caddy :8080 ──▶ node :3000
+```
+
+**Caddyfile** — TLS is terminated at the Cloudflare edge, so this block is plain HTTP.
+Caddy v2 proxies WebSocket upgrades automatically; no extra config needed.
+
+```caddy
+:8080 {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+**~/.cloudflared/config.yml**
+
+```yaml
+tunnel: <tunnel-id>
+credentials-file: /home/andreas/.cloudflared/<tunnel-id>.json
+ingress:
+  - hostname: kuldvillak.example.com
+    service: http://127.0.0.1:8080
+  - service: http_status:404
+```
+
+**systemd unit** (`/etc/systemd/system/kuldvillak.service`)
+
+```ini
+[Service]
+WorkingDirectory=/home/andreas/projects/kuldvillak
+Environment=NODE_ENV=production PORT=3000
+ExecStart=/usr/bin/env pnpm start
+Restart=always
+User=andreas
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### Things to know about Cloudflare in front of a game
+
+- **100-second idle timeout.** Cloudflare closes a proxied WebSocket after 100s with
+  no traffic in either direction (Free/Pro; Business/Enterprise allow up to 600s).
+  Socket.IO's default 25s heartbeat stays well inside it, which is handled for you —
+  but do not disable the heartbeat, and remember this if you ever swap to raw `ws`.
+- Confirm **WebSockets** are enabled under Network in the Cloudflare dashboard (on by
+  default).
+- Add a **cache rule bypassing `/socket.io/*`**. Vite emits hash-named assets, so the
+  rest of the build can be cached hard while `index.html` stays uncached.
+- Keep it to **one server process**. Game rooms are in-memory, so a second instance
+  would not see the first one's rooms.
+
+## Testing on phones (Tailscale)
+
+WSL2 runs in a NAT'd VM, so a dev server bound to `0.0.0.0` inside WSL is **not**
+reachable at the Windows LAN address — phones just time out. The `Network:` URL Vite
+prints (`172.24.x.x`) is WSL-internal, not a LAN address.
+
+Rather than punching holes through the Windows and Hyper-V firewalls, run Tailscale
+*inside* WSL. The phone then reaches the dev server over the tailnet, from anywhere —
+including real mobile data, which is far closer to how people will actually play.
+
+```bash
+# once, inside WSL
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up          # prints a URL; open it and authenticate
+
+# each time you want phones to reach the dev server
+tailscale serve --bg 5173  # HTTPS in front of Vite
+tailscale serve status     # shows the public https://<host>.<tailnet>.ts.net URL
+```
+
+Install the Tailscale app on the phone, sign into the same account, then open that
+`https://…ts.net` URL. Turn off `tailscale serve --bg 5173` again with
+`tailscale serve --https=443 off`.
+
+### Why HTTPS matters here
+
+The **Screen Wake Lock API requires a secure context.** Over plain
+`http://<lan-ip>:5173` it is unavailable, so `useWakeLock` in `PlayView.vue` silently
+does nothing and phones sleep mid-game. `tailscale serve` provides a real
+Let's Encrypt certificate on the `.ts.net` name, so wake lock works in testing exactly
+as it will behind the Cloudflare tunnel.
+
+This requires **HTTPS certificates enabled** for your tailnet (Admin console → DNS →
+HTTPS Certificates). `tailscale serve` will tell you if it is off.
+
+Vite rejects requests with an unrecognised `Host` header, so `.ts.net` is listed in
+`server.allowedHosts` in `apps/web/vite.config.ts`. Without that you get a bare
+"Blocked request" page rather than the app.
+
+### Caveats
+
+- **Latency is not representative.** WSL is behind NAT, so Tailscale may fail to make
+  a direct connection and fall back to a DERP relay. Fine for checking that buzzing,
+  reconnection and wake lock behave; not a fair measure of how fast the buzzer *feels*.
+  Check `tailscale status` — a `relay` connection is slower than a `direct` one.
+- **Only port 5173 is needed.** Vite proxies `/socket.io` to `:3000` inside WSL, so the
+  API port never crosses the VM boundary.
+- `tailscaled` runs under systemd (already enabled here), so it comes back on its own
+  after a WSL restart. `tailscale serve` config also persists.
+
+## Next milestones
+
+- Board editor with unlisted secret edit links, persisted in SQLite (Drizzle)
+- Kuldvillak scoring rules and the final wager round
+- Optional RTT-compensated buzz timing for players on uneven connections
