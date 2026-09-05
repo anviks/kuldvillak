@@ -378,3 +378,66 @@ describe("playing an authored board", () => {
         expect(state.activeClue!.question).toBe("original");
     });
 });
+
+describe("who picks next", () => {
+    it("starts with nobody holding the pick", async () => {
+        const { host } = await seatedGame();
+        expect(host.latest()!.control).toBeNull();
+    });
+
+    it("lets the host hand the first pick to a player", async () => {
+        const { host, j1 } = await seatedGame();
+        const res = await host.ask("setControl", { playerId: j1.playerId });
+        expect(res.ok).toBe(true);
+
+        const state = await host.until((s) => s.control !== null);
+        expect(state.control).toBe(j1.playerId);
+    });
+
+    it("gives the pick to whoever answers correctly", async () => {
+        const { host, p2, clueId, j2 } = await seatedGame();
+        await host.ask("openClue", { clueId });
+        p2.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: true });
+
+        const state = await host.until((s) => s.phase === "board");
+        expect(state.control).toBe(j2.playerId);
+    });
+
+    it("leaves the pick alone when nobody answers correctly", async () => {
+        const { host, p1, p2, clueId, j1 } = await seatedGame();
+
+        // Give p1 the pick, then have everyone answer wrongly.
+        await host.ask("setControl", { playerId: j1.playerId });
+        await host.until((s) => s.control === j1.playerId);
+
+        await host.ask("openClue", { clueId });
+        p2.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: false });
+        await host.until((s) => s.phase === "clueOpen");
+
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: false });
+        await host.until((s) => s.phase === "clueOpen");
+
+        await host.ask("closeClue");
+        const state = await host.until((s) => s.phase === "board");
+        // Control stays with the player who held it, per the usual convention.
+        expect(state.control).toBe(j1.playerId);
+    });
+
+    it("refuses to hand the pick to someone who is not in the room", async () => {
+        const { host } = await seatedGame();
+        const res = await host.ask("setControl", { playerId: "nobody" });
+        expect(res.ok).toBe(false);
+    });
+
+    it("refuses a control change from a player socket", async () => {
+        const { p1, j1 } = await seatedGame();
+        const res = await p1.ask("setControl", { playerId: j1.playerId });
+        expect(res.ok).toBe(false);
+    });
+});
