@@ -4,7 +4,10 @@ dist/
 .env
 .env.*
 !.env.example
+# SQLite, including the sidecar files WAL mode creates.
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 .DS_Store
 *.log
