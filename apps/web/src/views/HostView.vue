@@ -9,7 +9,6 @@ import {
     hostRejoin,
     openClue,
     resetBuzzer,
-    setControl,
     startGame,
 } from "../socket";
 import { socket } from "../socket";
@@ -218,17 +217,12 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                     <li
                         v-for="player in game.players"
                         :key="player.id"
-                        role="button"
-                        tabindex="0"
-                        :title="`Määra ${player.name} valijaks`"
-                        class="tap flex cursor-pointer items-center gap-3 rounded-xl bg-white/5 px-4 py-3 transition hover:bg-white/10"
+                        class="flex items-center gap-3 rounded-xl bg-white/5 px-4 py-3"
                         :class="{
                             'opacity-40': !player.connected,
                             'ring-2 ring-villak-gold':
                                 player.id === game.state.control,
                         }"
-                        @click="run(() => setControl(player.id))"
-                        @keyup.enter="run(() => setControl(player.id))"
                     >
                         <span
                             class="size-2 rounded-full"
