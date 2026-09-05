@@ -67,6 +67,14 @@ export function findClue(
     return null;
 }
 
+/**
+ * The topmost unplayed clue in a category -- the only one that may be opened.
+ * Null once the category is exhausted.
+ */
+export function nextClueId(room: Room, category: Category): string | null {
+    return category.clues.find((c) => !room.used.has(c.id))?.id ?? null;
+}
+
 export function serialize(room: Room, isHost: boolean): GameState {
     let activeClue: ActiveClue | null = null;
     if (room.activeClueId) {
@@ -87,15 +95,19 @@ export function serialize(room: Room, isHost: boolean): GameState {
         code: room.code,
         phase: room.phase,
         boardTitle: room.board.title,
-        categories: room.board.categories.map((category) => ({
-            id: category.id,
-            title: category.title,
-            clues: category.clues.map((clue) => ({
-                id: clue.id,
-                value: clue.value,
-                used: room.used.has(clue.id),
-            })),
-        })),
+        categories: room.board.categories.map((category) => {
+            const nextId = nextClueId(room, category);
+            return {
+                id: category.id,
+                title: category.title,
+                clues: category.clues.map((clue) => ({
+                    id: clue.id,
+                    value: clue.value,
+                    used: room.used.has(clue.id),
+                    openable: clue.id === nextId,
+                })),
+            };
+        }),
         players: [...room.players.values()].map((p) => ({
             id: p.id,
             name: p.name,

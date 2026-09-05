@@ -14,6 +14,7 @@ import {
 import {
     findClue,
     firstPlayerId,
+    nextClueId,
     serialize,
     type Room,
     type RoomRegistry,
@@ -154,11 +155,20 @@ export function registerHandlers(
 
             const parsed = OpenClueInput.safeParse(input);
             if (!parsed.success) return reply(cb, fail("Vigane küsimus"));
-            if (!findClue(room, parsed.data.clueId)) {
+            const found = findClue(room, parsed.data.clueId);
+            if (!found) {
                 return reply(cb, fail("Küsimust ei leitud"));
             }
             if (room.used.has(parsed.data.clueId)) {
                 return reply(cb, fail("Küsimus on juba mängitud"));
+            }
+            // Categories are played from the top down, so a mis-click cannot
+            // spoil a question that should still be in play.
+            if (nextClueId(room, found.category) !== parsed.data.clueId) {
+                return reply(
+                    cb,
+                    fail("Alusta kategooria ülemisest küsimusest"),
+                );
             }
 
             room.activeClueId = parsed.data.clueId;

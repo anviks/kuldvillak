@@ -57,6 +57,13 @@ export interface PublicClue {
     id: string;
     value: number;
     used: boolean;
+    /**
+     * True only for the topmost unplayed clue in its category. Categories are
+     * worked down in order, so the server decides this and the clients render
+     * it -- keeping the rule in one place rather than reimplementing it in
+     * every view.
+     */
+    openable: boolean;
 }
 
 export interface PublicCategory {
