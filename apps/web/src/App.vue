@@ -1,7 +1,22 @@
 <script setup lang="ts">
+import { computed } from "vue";
+import { useRoute } from "vue-router";
+import AppLogo from "./components/AppLogo.vue";
 import { useGameStore } from "./stores/game";
 
 const game = useGameStore();
+const route = useRoute();
+
+/*
+ * Deliberately absent from three routes:
+ *   play   - the buzzer must own the whole screen, and a stray tap on a link
+ *            would drop the player out of the game mid-clue
+ *   screen - the projector is a display, not something anyone navigates
+ *   home   - it already carries the wordmark as its heading
+ */
+const showLogo = computed(
+    () => !["home", "play", "screen"].includes(String(route.name)),
+);
 </script>
 
 <template>
@@ -20,6 +35,10 @@ const game = useGameStore();
                 Ühendus katkes — taasühendan…
             </div>
         </Transition>
+
+        <header v-if="showLogo" class="px-4 pt-4">
+            <AppLogo />
+        </header>
 
         <RouterView />
     </div>
