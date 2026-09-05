@@ -17,6 +17,10 @@ export default defineConfig({
         // Screen Wake Lock API in PlayView requires.
         allowedHosts: [".ts.net"],
         proxy: {
+            "/api": {
+                target: "http://localhost:3000",
+                changeOrigin: true,
+            },
             "/socket.io": {
                 target: "http://localhost:3000",
                 ws: true,

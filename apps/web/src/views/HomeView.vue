@@ -28,8 +28,13 @@ async function newBoard() {
         const { board, editToken } = await api.createBoard();
         rememberBoard({ id: board.id, editToken, title: board.title });
         router.push(`/boards/${board.id}/edit`);
-    } catch {
-        error.value = "Tabeli loomine ebaõnnestus";
+    } catch (e) {
+        // Carry the server's reason through: a bare failure message hides
+        // whether this was a 404, a 403 or the API being unreachable.
+        error.value =
+            e instanceof api.ApiError
+                ? `Tabeli loomine ebaõnnestus (${e.status}): ${e.message}`
+                : "Tabeli loomine ebaõnnestus — server ei vasta";
     } finally {
         busy.value = false;
     }
