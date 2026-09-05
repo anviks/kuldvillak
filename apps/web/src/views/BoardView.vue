@@ -69,6 +69,12 @@ watch(
                     {{ game.state.activeClue.question }}
                 </p>
                 <p
+                    v-if="game.state.activeClue.answer"
+                    class="mt-10 max-w-5xl border-t border-white/15 pt-8 text-5xl leading-tight font-bold text-villak-gold"
+                >
+                    {{ game.state.activeClue.answer }}
+                </p>
+                <p
                     v-if="game.lockedPlayer"
                     class="mt-14 rounded-2xl bg-villak-gold px-12 py-6 text-5xl font-black text-villak-ink"
                 >

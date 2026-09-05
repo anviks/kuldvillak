@@ -10,6 +10,7 @@ import {
     hostRejoin,
     openClue,
     resetBuzzer,
+    revealAnswer,
     startGame,
 } from "../socket";
 import { socket } from "../socket";
@@ -98,6 +99,21 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                 </div>
             </div>
         </header>
+
+        <p
+            v-if="game.state && !game.state.screenConnected"
+            class="mb-4 rounded-lg bg-villak-tile/30 px-4 py-3 text-white/80"
+        >
+            Ava
+            <a
+                :href="boardUrl"
+                target="_blank"
+                class="font-bold text-villak-gold underline"
+                >tabloo</a
+            >
+            suurel ekraanil — mängijad näevad sealt kategooriaid, küsimusi ja
+            punkte. See konsool on mõeldud ainult sulle: siin on vastused.
+        </p>
 
         <p
             v-if="problem"
@@ -216,7 +232,18 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                     Nupud on aktiivsed — ootan vastajat…
                 </p>
 
-                <div class="flex gap-3">
+                <div class="flex flex-wrap gap-3">
+                    <button
+                        class="tap rounded-xl border border-villak-gold/40 px-5 py-3 text-villak-gold hover:bg-villak-gold/10 disabled:opacity-40"
+                        :disabled="game.state.answerRevealed"
+                        @click="run(revealAnswer)"
+                    >
+                        {{
+                            game.state.answerRevealed
+                                ? "Vastus on ekraanil ✓"
+                                : "Näita vastust ekraanil"
+                        }}
+                    </button>
                     <button
                         class="tap rounded-xl border border-white/15 px-5 py-3 text-white/70 hover:bg-white/5"
                         @click="run(resetBuzzer)"

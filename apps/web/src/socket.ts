@@ -65,6 +65,9 @@ export const award = (correct: boolean): Promise<ActionResult> =>
 export const resetBuzzer = (): Promise<ActionResult> =>
     new Promise((resolve) => socket.emit("resetBuzzer", resolve));
 
+export const revealAnswer = (): Promise<ActionResult> =>
+    new Promise((resolve) => socket.emit("revealAnswer", resolve));
+
 export const buzz = (): void => {
     socket.emit("buzz");
 };
