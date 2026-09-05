@@ -380,18 +380,34 @@ describe("playing an authored board", () => {
 });
 
 describe("who picks next", () => {
-    it("starts with nobody holding the pick", async () => {
-        const { host } = await seatedGame();
-        expect(host.latest()!.control).toBeNull();
+    it("gives the opening pick to whoever joined first", async () => {
+        const { host, j1 } = await seatedGame();
+        expect(host.latest()!.control).toBe(j1.playerId);
     });
 
-    it("lets the host hand the first pick to a player", async () => {
-        const { host, j1 } = await seatedGame();
-        const res = await host.ask("setControl", { playerId: j1.playerId });
+    it("does not hand out a pick before the game starts", async () => {
+        const host = await open();
+        const created = await host.ask("createRoom", {
+            boardId: server.demoBoardId,
+        });
+        const player = await open();
+        await player.ask("joinRoom", { code: created.code, name: "Mari" });
+
+        const lobby = await host.until((s) => s.players.length === 1);
+        expect(lobby.control).toBeNull();
+    });
+
+    it("lets the host move the pick to another player", async () => {
+        const { host, j1, j2 } = await seatedGame();
+        // j1 holds it by default, so moving it to j2 is a real change --
+        // asserting it lands on j1 would pass even if setControl did nothing.
+        expect(host.latest()!.control).toBe(j1.playerId);
+
+        const res = await host.ask("setControl", { playerId: j2.playerId });
         expect(res.ok).toBe(true);
 
-        const state = await host.until((s) => s.control !== null);
-        expect(state.control).toBe(j1.playerId);
+        const state = await host.until((s) => s.control === j2.playerId);
+        expect(state.control).toBe(j2.playerId);
     });
 
     it("gives the pick to whoever answers correctly", async () => {
@@ -408,9 +424,8 @@ describe("who picks next", () => {
     it("leaves the pick alone when nobody answers correctly", async () => {
         const { host, p1, p2, clueId, j1 } = await seatedGame();
 
-        // Give p1 the pick, then have everyone answer wrongly.
-        await host.ask("setControl", { playerId: j1.playerId });
-        await host.until((s) => s.control === j1.playerId);
+        // p1 holds the opening pick by virtue of joining first.
+        expect(host.latest()!.control).toBe(j1.playerId);
 
         await host.ask("openClue", { clueId });
         p2.buzz();

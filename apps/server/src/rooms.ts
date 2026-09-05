@@ -47,6 +47,15 @@ export interface Room {
     lastActivity: number;
 }
 
+/**
+ * Insertion order, so this is whoever joined first. Used to hand out the
+ * opening pick: who starts matters little, and picking implicitly beats
+ * making the host answer a question nobody cares about.
+ */
+export function firstPlayerId(room: Room): string | null {
+    return room.players.keys().next().value ?? null;
+}
+
 export function findClue(
     room: Room,
     clueId: string,
@@ -165,7 +174,10 @@ export class RoomRegistry {
         player.graceTimer = setTimeout(() => {
             room.players.delete(player.id);
             room.lockedOut.delete(player.id);
-            if (room.control === player.id) room.control = null;
+            // Pass the pick on rather than leaving the game without one.
+            if (room.control === player.id) {
+                room.control = firstPlayerId(room);
+            }
             if (room.lockedBy === player.id) {
                 room.lockedBy = null;
                 if (room.phase === "locked") room.phase = "clueOpen";

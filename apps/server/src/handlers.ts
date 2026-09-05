@@ -12,7 +12,13 @@ import {
     type Err,
     type ServerToClientEvents,
 } from "@kuldvillak/shared";
-import { findClue, serialize, type Room, type RoomRegistry } from "./rooms";
+import {
+    findClue,
+    firstPlayerId,
+    serialize,
+    type Room,
+    type RoomRegistry,
+} from "./rooms";
 
 type TypedServer = Server<ClientToServerEvents, ServerToClientEvents>;
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -132,6 +138,9 @@ export function registerHandlers(
                 return reply(cb, fail("Ainult juht saab mängu alustada"));
 
             room.phase = "board";
+            // Opening pick goes to whoever joined first, so nobody has to be
+            // asked and the board is never left without a picker.
+            room.control ??= firstPlayerId(room);
             room.lastActivity = Date.now();
             reply(cb, OK);
             broadcast(io, room);

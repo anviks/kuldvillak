@@ -81,11 +81,14 @@ shape settles and there is data worth preserving.
   `phase === 'clueOpen'` wins and every later one falls out on the phase check. No
   locking, and arrival order at the server decides it. `resolveBuzz` is deliberately
   a small seam so RTT-compensated fair timing can replace it later.
-- **Whose pick it is, is tracked but not enforced.** A correct answer takes
-  control; a wrong one deliberately leaves it alone, so if nobody answers
-  correctly it stays with whoever chose the clue. The host can hand it to
-  anyone by clicking a player, and can always open any clue regardless -- the
-  badge exists to save the host remembering, not to argue with the table.
+- **Whose pick it is, is tracked but not enforced.** The opening pick goes to
+  whoever joined first -- who starts matters too little to ask about. After
+  that a correct answer takes control, and a wrong one deliberately leaves it
+  alone, so if nobody answers correctly it stays with whoever chose the clue.
+  If the holder's seat finally expires the pick passes on, so the board is
+  never left without a picker. The host can move it by clicking a player, and
+  can always open any clue regardless -- the badge exists to save the host
+  remembering, not to argue with the table.
 - **Answers never reach players.** The host socket gets a separate, richer snapshot;
   the board screen and phones receive the same state with `answer` stripped.
 - **Seats outlive connections.** iOS Safari suspends backgrounded pages, so a locked

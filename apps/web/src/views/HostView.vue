@@ -104,13 +104,7 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
 
             <!-- Board -->
             <section v-else-if="game.phase === 'board'" class="space-y-2">
-                <p
-                    v-if="!game.state.control && game.players.length"
-                    class="rounded-lg bg-white/5 px-4 py-3 text-white/60"
-                >
-                    Kes alustab? Vali allolevast nimekirjast mängija.
-                </p>
-                <p v-else-if="game.controlPlayer" class="text-white/60">
+                <p v-if="game.controlPlayer" class="text-white/60">
                     <span class="font-bold text-villak-gold">{{
                         game.controlPlayer.name
                     }}</span>
