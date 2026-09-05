@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import QrcodeVue from "qrcode.vue";
 import { useGameStore } from "../stores/game";
+import type { PublicClue } from "@kuldvillak/shared";
 import { loadHostToken } from "../identity";
 import {
     award,
@@ -39,6 +40,19 @@ onMounted(() => {
     attach();
     socket.on("connect", attach);
 });
+
+/**
+ * Three states, not two: played, playable, and locked behind a clue further
+ * up the same category. Locked tiles stay visible so the board still reads as
+ * a board, but cannot be clicked -- opening the wrong clue spoils it, and that
+ * cannot be undone.
+ */
+function tileClass(clue?: PublicClue): string {
+    if (!clue || clue.used) return "cursor-default bg-white/5 text-white/15";
+    if (!clue.openable)
+        return "cursor-not-allowed bg-villak-tile/25 text-villak-gold/30";
+    return "bg-villak-tile text-villak-gold hover:bg-villak-tile-hover active:scale-95";
+}
 
 async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
     const res = await action();
@@ -132,12 +146,8 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                             v-for="category in game.state.categories"
                             :key="category.id + row"
                             class="tap aspect-[3/2] rounded-lg text-2xl font-black transition"
-                            :class="
-                                category.clues[row - 1]?.used
-                                    ? 'cursor-default bg-white/5 text-white/15'
-                                    : 'bg-villak-tile text-villak-gold hover:bg-villak-tile-hover active:scale-95'
-                            "
-                            :disabled="category.clues[row - 1]?.used"
+                            :class="tileClass(category.clues[row - 1])"
+                            :disabled="!category.clues[row - 1]?.openable"
                             @click="
                                 run(() => openClue(category.clues[row - 1]!.id))
                             "

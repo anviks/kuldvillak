@@ -88,6 +88,11 @@ shape settles and there is data worth preserving.
   If the holder's seat finally expires the pick passes on, so the board is
   never left without a picker. The host can open any clue regardless -- the
   badge exists to save the host remembering, not to argue with the table.
+- **Categories are played from the top down.** Only the topmost unplayed clue
+  in a category can be opened, and the server rejects anything else rather than
+  relying on the tiles being disabled. This is the one rule that _is_ enforced
+  rather than advisory, because the mistake it prevents is irreversible: an
+  opened clue is spoiled and cannot be un-seen.
 - **Answers never reach players.** The host socket gets a separate, richer snapshot;
   the board screen and phones receive the same state with `answer` stripped.
 - **Seats outlive connections.** iOS Safari suspends backgrounded pages, so a locked
