@@ -7,9 +7,14 @@
     "dev": "pnpm --parallel --filter \"./apps/*\" dev",
     "build": "pnpm --filter @kuldvillak/web build",
     "start": "pnpm --filter @kuldvillak/server start",
-    "test": "pnpm --recursive test"
+    "test": "pnpm --recursive test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "prettier": "^3.9.6"
   }
 }

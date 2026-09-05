@@ -1,0 +1,6 @@
+# Generated or vendored -- never reformat.
+dist/
+pnpm-lock.yaml
+
+# Prettier skips node_modules by default; listed for clarity.
+node_modules/
