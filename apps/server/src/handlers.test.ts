@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { io as connect, type Socket } from "socket.io-client";
-import type { GameState } from "@kuldvillak/shared";
+import {
+    EDIT_TOKEN_HEADER,
+    type Board,
+    type GameState,
+} from "@kuldvillak/shared";
 import { buildServer, type BuiltServer } from "./index";
 
 let server: BuiltServer;
@@ -77,7 +81,7 @@ function open(): Promise<Client> {
 }
 
 beforeEach(async () => {
-    server = await buildServer();
+    server = await buildServer({ databasePath: ":memory:" });
     await server.app.listen({ port: 0, host: "127.0.0.1" });
     const address = server.app.server.address();
     if (!address || typeof address === "string") throw new Error("no address");
@@ -92,7 +96,9 @@ afterEach(async () => {
 /** Host + two players, game started, sitting on the board. */
 async function seatedGame() {
     const host = await open();
-    const created = await host.ask("createRoom");
+    const created = await host.ask("createRoom", {
+        boardId: server.demoBoardId,
+    });
     const code: string = created.code;
 
     const p1 = await open();
@@ -119,7 +125,9 @@ async function seatedGame() {
 describe("room and identity", () => {
     it("creates a room and hands the host a token", async () => {
         const host = await open();
-        const res = await host.ask("createRoom");
+        const res = await host.ask("createRoom", {
+            boardId: server.demoBoardId,
+        });
         expect(res.ok).toBe(true);
         expect(res.code).toHaveLength(4);
         expect(res.hostToken).toBeTruthy();
@@ -283,5 +291,90 @@ describe("host authority", () => {
         await host.until((s) => s.phase === "board");
 
         expect((await host.ask("openClue", { clueId })).ok).toBe(false);
+    });
+});
+
+describe("playing an authored board", () => {
+    it("plays the content written in the editor, not the demo board", async () => {
+        // Author a board through the same REST API the editor uses.
+        const created = await server.app.inject({
+            method: "POST",
+            url: "/api/boards",
+            payload: { title: "Minu mäng" },
+        });
+        const { board, editToken } = created.json<{
+            board: Board;
+            editToken: string;
+        }>();
+        const clue = board.categories[0]!.clues[0]!;
+
+        await server.app.inject({
+            method: "PATCH",
+            url: `/api/boards/${board.id}/clues/${clue.id}`,
+            headers: { [EDIT_TOKEN_HEADER]: editToken },
+            payload: {
+                question: "Kes kirjutas Kevade?",
+                answer: "Kes on Oskar Luts?",
+                value: 300,
+            },
+        });
+
+        // Then play it.
+        const host = await open();
+        const res = await host.ask("createRoom", { boardId: board.id });
+        expect(res.ok).toBe(true);
+
+        await host.ask("startGame");
+        const boardState = await host.until((s) => s.phase === "board");
+        expect(boardState.boardTitle).toBe("Minu mäng");
+        expect(boardState.categories[0]!.clues[0]!.value).toBe(300);
+
+        await host.ask("openClue", { clueId: clue.id });
+        const open_ = await host.until((s) => s.activeClue !== null);
+        expect(open_.activeClue!.question).toBe("Kes kirjutas Kevade?");
+        expect(open_.activeClue!.answer).toBe("Kes on Oskar Luts?");
+    });
+
+    it("refuses to create a room from a board that does not exist", async () => {
+        const host = await open();
+        const res = await host.ask("createRoom", { boardId: "no-such-board" });
+        expect(res.ok).toBe(false);
+    });
+
+    it("does not let later edits mutate a game already in progress", async () => {
+        const created = await server.app.inject({
+            method: "POST",
+            url: "/api/boards",
+            payload: {},
+        });
+        const { board, editToken } = created.json<{
+            board: Board;
+            editToken: string;
+        }>();
+        const clue = board.categories[0]!.clues[0]!;
+
+        await server.app.inject({
+            method: "PATCH",
+            url: `/api/boards/${board.id}/clues/${clue.id}`,
+            headers: { [EDIT_TOKEN_HEADER]: editToken },
+            payload: { question: "original" },
+        });
+
+        const host = await open();
+        await host.ask("createRoom", { boardId: board.id });
+        await host.ask("startGame");
+        await host.until((s) => s.phase === "board");
+
+        // Edit the stored board after the room was created.
+        await server.app.inject({
+            method: "PATCH",
+            url: `/api/boards/${board.id}/clues/${clue.id}`,
+            headers: { [EDIT_TOKEN_HEADER]: editToken },
+            payload: { question: "changed mid-game" },
+        });
+
+        await host.ask("openClue", { clueId: clue.id });
+        const state = await host.until((s) => s.activeClue !== null);
+        expect(state.activeClue!.question).toBe("original");
     });
 });
