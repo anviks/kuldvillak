@@ -1,6 +1,7 @@
 import type { Server, Socket } from "socket.io";
 import {
     AwardInput,
+    CreateRoomInput,
     HostRejoinInput,
     JoinRoomInput,
     OpenClueInput,
@@ -41,13 +42,19 @@ function reply<T>(cb: unknown, payload: T): void {
 export function registerHandlers(
     io: TypedServer,
     registry: RoomRegistry,
-    board: Board,
+    loadBoard: (boardId: string) => Board | null,
 ): void {
     io.on("connection", (socket: TypedSocket) => {
         /** Resolves the room this socket hosts, or null if it isn't a host. */
         const asHost = (): Room | null => registry.findHostBySocket(socket.id);
 
-        socket.on("createRoom", (cb) => {
+        socket.on("createRoom", (input, cb) => {
+            const parsed = CreateRoomInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane päring"));
+
+            const board = loadBoard(parsed.data.boardId);
+            if (!board) return reply(cb, fail("Tabelit ei leitud"));
+
             const room = registry.create(board);
             room.hostSocketId = socket.id;
             socket.join(roomChannel(room.code));

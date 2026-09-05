@@ -8,37 +8,47 @@ import type {
     ClientToServerEvents,
     ServerToClientEvents,
 } from "@kuldvillak/shared";
-import { PLACEHOLDER_BOARD } from "./board-fixture";
+import { createDb } from "./db";
+import { ensureDemoBoard, getBoard } from "./boards-repo";
+import { registerBoardRoutes } from "./routes/boards";
 import { registerHandlers } from "./handlers";
 import { RoomRegistry } from "./rooms";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = join(here, "../../web/dist");
+const DEFAULT_DB_PATH = join(here, "../data/kuldvillak.db");
 
 export interface BuiltServer {
     app: ReturnType<typeof Fastify>;
     io: Server<ClientToServerEvents, ServerToClientEvents>;
     registry: RoomRegistry;
+    /** Seeded on first run so a fresh clone is playable without authoring. */
+    demoBoardId: string;
     close: () => Promise<void>;
 }
 
 export async function buildServer(
-    opts: { logger?: boolean } = {},
+    opts: { logger?: boolean; databasePath?: string } = {},
 ): Promise<BuiltServer> {
     const app = Fastify({ logger: opts.logger ?? false });
     const registry = new RoomRegistry();
+    const { db, sqlite } = createDb(
+        opts.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DB_PATH,
+    );
+    const demoBoardId = ensureDemoBoard(db);
 
     app.get("/health", async () => ({ ok: true, rooms: registry.size }));
+    registerBoardRoutes(app, db);
 
     // In production the API and the built Vue app are one origin behind one
     // hostname, so there is no CORS to configure and no second process to run.
     if (existsSync(WEB_DIST)) {
         await app.register(fastifyStatic, { root: WEB_DIST });
         app.setNotFoundHandler((request, reply) => {
-            if (
-                request.raw.method !== "GET" ||
-                request.url.startsWith("/socket.io")
-            ) {
+            const isApi =
+                request.url.startsWith("/api") ||
+                request.url.startsWith("/socket.io");
+            if (request.raw.method !== "GET" || isApi) {
                 return reply.code(404).send({ error: "Not found" });
             }
             return reply.sendFile("index.html");
@@ -48,8 +58,8 @@ export async function buildServer(
     const io = new Server<ClientToServerEvents, ServerToClientEvents>(
         app.server,
         {
-            // Default pingInterval is 25s, comfortably inside Cloudflare's 100s idle
-            // cutoff for proxied WebSockets. Do not disable the heartbeat.
+            // Default pingInterval is 25s, comfortably inside Cloudflare's 100s
+            // idle cutoff for proxied WebSockets. Do not disable the heartbeat.
             serveClient: false,
             cors:
                 process.env.NODE_ENV === "production"
@@ -58,18 +68,22 @@ export async function buildServer(
         },
     );
 
-    registerHandlers(io, registry, PLACEHOLDER_BOARD);
+    // Rooms are snapshots of a board taken at creation, so later edits to the
+    // board cannot mutate a game already in progress.
+    registerHandlers(io, registry, (boardId) => getBoard(db, boardId));
     registry.startSweeper();
 
     return {
         app,
         io,
         registry,
+        demoBoardId,
         close: async () => {
             registry.stopSweeper();
             registry.clear();
             await io.close();
             await app.close();
+            sqlite.close();
         },
     };
 }
