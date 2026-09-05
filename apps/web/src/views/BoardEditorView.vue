@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { useClipboard, useEventListener } from "@vueuse/core";
 import { useRoute, useRouter } from "vue-router";
 import type { Board, Clue } from "@kuldvillak/shared";
 import * as api from "../api";
@@ -30,7 +31,12 @@ const {
 /** Load and host failures; save failures live on the autosave state. */
 const problem = ref<string | null>(null);
 const selected = ref<{ category: number; row: number } | null>(null);
-const copied = ref(false);
+// `copied` flips back on its own after copiedDuring, so no manual timer.
+const {
+    copy,
+    copied,
+    isSupported: clipboardSupported,
+} = useClipboard({ copiedDuring: 2000 });
 
 const canEdit = computed(() => token.value !== null);
 const rowCount = computed(() => board.value?.categories[0]?.clues.length ?? 0);
@@ -87,13 +93,10 @@ onMounted(async () => {
 // A queued edit that has not fired yet would be lost on navigation.
 onBeforeUnmount(flush);
 
-function warnIfUnsaved(event: BeforeUnloadEvent) {
+// Auto-removed on unmount, so the listener cannot outlive the view.
+useEventListener(window, "beforeunload", (event: BeforeUnloadEvent) => {
     if (hasPending()) event.preventDefault();
-}
-onMounted(() => window.addEventListener("beforeunload", warnIfUnsaved));
-onBeforeUnmount(() =>
-    window.removeEventListener("beforeunload", warnIfUnsaved),
-);
+});
 
 function onTitleInput(value: string) {
     if (!board.value || !token.value) return;
@@ -138,13 +141,11 @@ function onValueInput(clue: Clue, raw: string) {
 }
 
 async function copyEditLink() {
-    try {
-        await navigator.clipboard.writeText(editLink.value);
-        copied.value = true;
-        setTimeout(() => (copied.value = false), 2000);
-    } catch {
+    if (!clipboardSupported.value) {
         problem.value = "Kopeerimine ebaõnnestus — kopeeri link käsitsi";
+        return;
     }
+    await copy(editLink.value);
 }
 
 async function host() {
