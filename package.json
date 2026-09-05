@@ -6,6 +6,7 @@
     "scripts": {
         "dev": "pnpm --parallel --filter \"./apps/*\" dev",
         "build": "pnpm --filter @kuldvillak/web build",
+        "typecheck": "tsc --noEmit -p packages/shared && tsc --noEmit -p apps/server && vue-tsc --noEmit -p apps/web",
         "start": "pnpm --filter @kuldvillak/server start",
         "test": "pnpm --recursive test",
         "format": "prettier --write .",
@@ -15,6 +16,8 @@
         "node": ">=22"
     },
     "devDependencies": {
-        "prettier": "^3.9.6"
+        "prettier": "^3.9.6",
+        "typescript": "^6.0.3",
+        "vue-tsc": "^3.3.11"
     }
 }

@@ -23,6 +23,7 @@ everything is one origin in dev exactly as it is in production. `pnpm dev` binds
 the LAN, so phones on the same wifi can reach `http://<your-ip>:5173` directly.
 
 ```bash
+pnpm typecheck  # tsc for the TS packages, vue-tsc for the app
 pnpm test     # server integration tests (buzz race, rejoin, host authority)
 pnpm build    # builds the Vue app into apps/web/dist
 pnpm start    # serves API + built app from a single process on :3000
@@ -39,6 +40,20 @@ apps/web/            Vue 3 + Vite + Tailwind; three surfaces (host/board/play)
 `packages/shared` is the reason the server is TypeScript: every socket message is
 defined exactly once, so a renamed field is a compile error rather than a bug you
 discover mid-game with six people watching.
+
+## Type checking
+
+`pnpm typecheck` runs `tsc` over `packages/shared` and `apps/server`, then
+`vue-tsc` over `apps/web` -- plain `tsc` cannot see inside `.vue` single-file
+components, and the templates are where most of the interesting mistakes live.
+
+TypeScript is pinned to **6.x on purpose**. `vue-tsc` reaches for
+`typescript/lib/tsc`, which TypeScript 7 no longer exports, so 7 breaks the
+`.vue` half of the check even though vue-tsc's peer range claims `>=5`.
+
+Nothing in `pnpm build` type-checks: Vite strips types with esbuild without
+looking at them, so a type error sails straight through the build and the
+tests. Run this separately.
 
 ## Board authoring
 

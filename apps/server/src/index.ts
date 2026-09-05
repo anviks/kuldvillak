@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import Fastify from "fastify";
+import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { Server } from "socket.io";
 import type {
@@ -19,7 +19,10 @@ const WEB_DIST = join(here, "../../web/dist");
 const DEFAULT_DB_PATH = join(here, "../data/kuldvillak.db");
 
 export interface BuiltServer {
-    app: ReturnType<typeof Fastify>;
+    // FastifyInstance rather than ReturnType<typeof Fastify>: the latter
+    // resolves through an overloaded signature and loses the typing on
+    // inject(), which silently degrades every test assertion to `any`.
+    app: FastifyInstance;
     io: Server<ClientToServerEvents, ServerToClientEvents>;
     registry: RoomRegistry;
     /** Seeded on first run so a fresh clone is playable without authoring. */
