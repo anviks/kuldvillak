@@ -4,8 +4,8 @@ A JeopardyLabs-style quiz game where **players buzz in from their own phones**.
 Host runs the board on a laptop, the projector shows a read-only screen, and everyone
 else joins by scanning a QR code.
 
-Milestone 1 (current): the end-to-end buzzer loop on a hardcoded placeholder board.
-Board authoring, SQLite persistence and the actual Kuldvillak rules come next.
+Milestone 2 (current): boards are authored in a browser editor and stored in SQLite.
+The actual Kuldvillak rules come next.
 
 ## Quick start
 
@@ -14,8 +14,8 @@ pnpm install
 pnpm dev
 ```
 
-- Host console: http://localhost:5173 → "Alusta uut mängu"
-- Projector screen: `/board/<CODE>` (linked from the host console)
+- Home: http://localhost:5173 → "+ Uus tabel" to author, "Alusta" to play one
+- Projector screen: `/screen/<CODE>` (linked from the host console)
 - Phone buzzer: `/play/<CODE>` (QR code on both screens)
 
 Vite serves the app on `:5173` and proxies `/socket.io` to the API on `:3000`, so
@@ -39,6 +39,36 @@ apps/web/            Vue 3 + Vite + Tailwind; three surfaces (host/board/play)
 `packages/shared` is the reason the server is TypeScript: every socket message is
 defined exactly once, so a renamed field is a compile error rather than a bug you
 discover mid-game with six people watching.
+
+## Board authoring
+
+Boards are edited over plain HTTP rather than the socket -- authoring is not a
+realtime, multi-party activity, and keeping it REST leaves the game state machine
+untouched.
+
+There are no accounts. Authorisation is two secrets:
+
+- the **board id** is unguessable and grants read access (the host needs answers,
+  and players never fetch boards directly)
+- the **edit token**, sent in an `X-Edit-Token` header, grants write access
+
+The token is returned exactly once, at creation, and kept in `localStorage` along
+with the board id -- that list is the only record of which boards you authored.
+`/boards/:id/edit?k=<token>` is how you move editing rights to another browser, so
+treat that link as the password it is.
+
+Editing autosaves ~600ms after you stop typing. Saves are keyed per field, so
+touching two fields in quick succession saves both rather than the second
+cancelling the first. Structural changes (adding or removing a category or row)
+flush pending edits first, because they replace the whole local board.
+
+A room snapshots its board when it is created, so editing a board mid-game cannot
+alter a game in progress. There is a test for exactly that.
+
+The database is a single SQLite file at `apps/server/data/kuldvillak.db`
+(`DATABASE_PATH` to override, `:memory:` in tests). Schema is applied with
+`CREATE TABLE IF NOT EXISTS` on startup; move to drizzle-kit migrations once the
+shape settles and there is data worth preserving.
 
 ## How the realtime layer works
 
@@ -163,6 +193,5 @@ Vite rejects requests with an unrecognised `Host` header, so `.ts.net` is listed
 
 ## Next milestones
 
-- Board editor with unlisted secret edit links, persisted in SQLite (Drizzle)
 - Kuldvillak scoring rules and the final wager round
 - Optional RTT-compensated buzz timing for players on uneven connections

@@ -24,8 +24,8 @@ export const socket: AppSocket = io({
 });
 
 // Each wrapper keeps the ack callback typed end to end via the shared contract.
-export const createRoom = (): Promise<CreateRoomResult> =>
-    new Promise((resolve) => socket.emit("createRoom", resolve));
+export const createRoom = (boardId: string): Promise<CreateRoomResult> =>
+    new Promise((resolve) => socket.emit("createRoom", { boardId }, resolve));
 
 export const hostRejoin = (
     code: string,

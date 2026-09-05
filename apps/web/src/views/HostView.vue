@@ -18,7 +18,7 @@ const game = useGameStore();
 const problem = ref<string | null>(null);
 
 const joinUrl = computed(() => `${location.origin}/play/${props.code}`);
-const boardUrl = computed(() => `${location.origin}/board/${props.code}`);
+const boardUrl = computed(() => `${location.origin}/screen/${props.code}`);
 const columns = computed(() => game.state?.categories.length ?? 0);
 
 /**

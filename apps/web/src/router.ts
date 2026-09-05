@@ -15,8 +15,14 @@ export const router = createRouter({
             props: true,
         },
         {
-            path: "/board/:code",
-            name: "board",
+            path: "/boards/:id/edit",
+            name: "board-editor",
+            component: () => import("./views/BoardEditorView.vue"),
+            props: true,
+        },
+        {
+            path: "/screen/:code",
+            name: "screen",
             component: () => import("./views/BoardView.vue"),
             props: true,
         },
