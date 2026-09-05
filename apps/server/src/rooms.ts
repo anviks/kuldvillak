@@ -42,6 +42,10 @@ export interface Room {
     lockedOut: Set<string>;
     /** Whose pick it is. Advisory; see GameState.control. */
     control: string | null;
+    /** Set once the host pushes the current clue's answer to the room. */
+    answerRevealed: boolean;
+    /** Socket ids of attached tabloo screens. */
+    watchers: Set<string>;
     /** Clue ids already played. */
     used: Set<string>;
     lastActivity: number;
@@ -85,8 +89,11 @@ export function serialize(room: Room, isHost: boolean): GameState {
                 value: found.clue.value,
                 categoryTitle: found.category.title,
                 question: found.clue.question,
-                // The answer never leaves the server except to the host socket.
-                ...(isHost ? { answer: found.clue.answer } : {}),
+                // Reaches the host always, and everyone else only once the
+                // host has deliberately revealed it.
+                ...(isHost || room.answerRevealed
+                    ? { answer: found.clue.answer }
+                    : {}),
             };
         }
     }
@@ -118,6 +125,8 @@ export function serialize(room: Room, isHost: boolean): GameState {
         lockedBy: room.lockedBy,
         lockedOut: [...room.lockedOut],
         control: room.control,
+        answerRevealed: room.answerRevealed,
+        screenConnected: room.watchers.size > 0,
         isHost,
     };
 }
@@ -141,6 +150,8 @@ export class RoomRegistry {
             lockedBy: null,
             lockedOut: new Set(),
             control: null,
+            answerRevealed: false,
+            watchers: new Set(),
             used: new Set(),
             lastActivity: Date.now(),
         };
@@ -208,6 +219,13 @@ export class RoomRegistry {
             }
         }
         return null;
+    }
+
+    /** Rooms whose tabloo this socket is currently displaying. */
+    watchedBy(socketId: string): Room[] {
+        return [...this.rooms.values()].filter((room) =>
+            room.watchers.has(socketId),
+        );
     }
 
     findHostBySocket(socketId: string): Room | null {

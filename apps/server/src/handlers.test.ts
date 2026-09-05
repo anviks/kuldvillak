@@ -586,3 +586,79 @@ describe("hosting a second game", () => {
         expect(strayState.players).toHaveLength(1);
     });
 });
+
+describe("revealing the answer", () => {
+    it("keeps the answer from players until the host reveals it", async () => {
+        const { host, p1, clueId } = await seatedGame();
+        await host.ask("openClue", { clueId });
+
+        const before = await p1.until((s) => s.activeClue !== null);
+        expect(before.activeClue!.answer).toBeUndefined();
+        expect(before.answerRevealed).toBe(false);
+
+        await host.ask("revealAnswer");
+        const after = await p1.until((s) => s.answerRevealed);
+        expect(after.activeClue!.answer).toBeTruthy();
+    });
+
+    it("hides it again when the next clue opens", async () => {
+        const { host, p1 } = await seatedGame();
+        const category = host.latest()!.categories[0]!;
+
+        await host.ask("openClue", { clueId: category.clues[0]!.id });
+        await host.ask("revealAnswer");
+        await p1.until((s) => s.answerRevealed);
+
+        await host.ask("closeClue");
+        await host.ask("openClue", { clueId: category.clues[1]!.id });
+
+        const next = await p1.until(
+            (s) => s.activeClue?.id === category.clues[1]!.id,
+        );
+        expect(next.answerRevealed).toBe(false);
+        expect(next.activeClue!.answer).toBeUndefined();
+    });
+
+    it("clears the reveal after a correct answer too", async () => {
+        const { host, p1, clueId } = await seatedGame();
+        await host.ask("openClue", { clueId });
+        await host.ask("revealAnswer");
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: true });
+
+        const state = await host.until((s) => s.phase === "board");
+        expect(state.answerRevealed).toBe(false);
+    });
+
+    it("refuses a reveal from a player socket", async () => {
+        const { host, p1, clueId } = await seatedGame();
+        await host.ask("openClue", { clueId });
+        expect((await p1.ask("revealAnswer")).ok).toBe(false);
+    });
+
+    it("refuses a reveal with no clue open", async () => {
+        const { host } = await seatedGame();
+        expect((await host.ask("revealAnswer")).ok).toBe(false);
+    });
+});
+
+describe("shared screen presence", () => {
+    it("reports no screen until a tabloo attaches", async () => {
+        const { host } = await seatedGame();
+        expect(host.latest()!.screenConnected).toBe(false);
+    });
+
+    it("reports a screen once one attaches, and again when it goes", async () => {
+        const { host, code } = await seatedGame();
+
+        const screen = await open();
+        await screen.ask("watchRoom", { code });
+        const attached = await host.until((s) => s.screenConnected);
+        expect(attached.screenConnected).toBe(true);
+
+        screen.socket.disconnect();
+        const gone = await host.until((s) => !s.screenConnected);
+        expect(gone.screenConnected).toBe(false);
+    });
+});

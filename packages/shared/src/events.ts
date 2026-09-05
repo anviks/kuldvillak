@@ -81,6 +81,8 @@ export interface ClientToServerEvents {
     closeClue: (cb: (res: ActionResult) => void) => void;
     award: (input: AwardInput, cb: (res: ActionResult) => void) => void;
     resetBuzzer: (cb: (res: ActionResult) => void) => void;
+    /** Puts the current clue's answer on the shared screen for everyone. */
+    revealAnswer: (cb: (res: ActionResult) => void) => void;
 
     buzz: () => void;
 }

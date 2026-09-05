@@ -82,8 +82,13 @@ export function registerHandlers(
             broadcast(io, room);
         }
 
-        // Projector screens are not tracked in the registry at all, so clear
-        // channel membership directly. Copy first: leaving mutates the set.
+        for (const room of registry.watchedBy(socket.id)) {
+            room.watchers.delete(socket.id);
+            broadcast(io, room);
+        }
+
+        // Clear channel membership directly, since leaving a channel is not
+        // implied by any of the above. Copy first: leaving mutates the set.
         for (const channel of [...socket.rooms]) {
             if (channel.startsWith("room:") || channel.startsWith("host:")) {
                 socket.leave(channel);
@@ -175,8 +180,9 @@ export function registerHandlers(
 
             detachFromRooms(socket);
             socket.join(roomChannel(room.code));
+            room.watchers.add(socket.id);
             reply(cb, OK);
-            socket.emit("state", serialize(room, false));
+            broadcast(io, room);
         });
 
         socket.on("startGame", (cb) => {
@@ -220,6 +226,7 @@ export function registerHandlers(
 
             room.activeClueId = parsed.data.clueId;
             room.phase = "clueOpen";
+            room.answerRevealed = false;
             room.lockedBy = null;
             room.lockedOut.clear();
             room.lastActivity = Date.now();
@@ -236,6 +243,7 @@ export function registerHandlers(
 
             room.used.add(room.activeClueId);
             room.activeClueId = null;
+            room.answerRevealed = false;
             room.phase = "board";
             room.lockedBy = null;
             room.lockedOut.clear();
@@ -269,6 +277,7 @@ export function registerHandlers(
                 room.control = player.id;
                 room.used.add(found.clue.id);
                 room.activeClueId = null;
+                room.answerRevealed = false;
                 room.phase = "board";
                 room.lockedBy = null;
                 room.lockedOut.clear();
@@ -303,6 +312,19 @@ export function registerHandlers(
             broadcast(io, room);
         });
 
+        socket.on("revealAnswer", (cb) => {
+            const room = asHost();
+            if (!room)
+                return reply(cb, fail("Ainult juht saab vastust näidata"));
+            if (!room.activeClueId)
+                return reply(cb, fail("Ükski küsimus pole avatud"));
+
+            room.answerRevealed = true;
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            broadcast(io, room);
+        });
+
         socket.on("buzz", () => {
             const found = registry.findBySocket(socket.id);
             if (!found) return;
@@ -326,19 +348,9 @@ export function registerHandlers(
             broadcast(io, room);
         });
 
-        socket.on("disconnect", () => {
-            const hosted = asHost();
-            if (hosted) {
-                hosted.hostSocketId = null;
-                broadcast(io, hosted);
-            }
-
-            const found = registry.findBySocket(socket.id);
-            if (found) {
-                const { room, player } = found;
-                registry.holdSeat(room, player, () => broadcast(io, room));
-                broadcast(io, room);
-            }
-        });
+        // Disconnecting is just detaching from everything, so it shares the
+        // same path -- keeping them separate is how the tabloo leaked, since
+        // only one of the two knew about watchers.
+        socket.on("disconnect", () => detachFromRooms(socket));
     });
 }

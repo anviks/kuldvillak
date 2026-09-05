@@ -107,6 +107,17 @@ export interface GameState {
     control: string | null;
     /** Players who already answered this clue wrong and cannot buzz again. */
     lockedOut: string[];
+    /**
+     * Whether the host has pushed the answer to the shared screen. Until then
+     * it reaches the host socket only.
+     */
+    answerRevealed: boolean;
+    /**
+     * Whether a tabloo (/screen/:code) is currently attached. The host console
+     * nudges towards opening one while this is false, and stops once it is
+     * true -- a hint that cannot tell is a hint that nags.
+     */
+    screenConnected: boolean;
     /** True only in the copy sent to the host socket. */
     isHost: boolean;
 }
