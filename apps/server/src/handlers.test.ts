@@ -1,0 +1,260 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { io as connect, type Socket } from 'socket.io-client'
+import type { GameState } from '@kuldvillak/shared'
+import { buildServer, type BuiltServer } from './index'
+
+let server: BuiltServer
+let url: string
+const sockets: Socket[] = []
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * A connected client that remembers the last snapshot it received.
+ *
+ * Snapshots can land before a test gets around to listening for them, so
+ * `until` checks the latest known state first and only then waits for a new
+ * one -- otherwise every assertion is a race against the server.
+ */
+interface Client {
+  socket: Socket
+  latest: () => GameState | undefined
+  until: (match: (s: GameState) => boolean) => Promise<GameState>
+  ask: <T = any>(event: string, payload?: unknown) => Promise<T>
+  buzz: () => void
+}
+
+function open(): Promise<Client> {
+  return new Promise((resolve) => {
+    const socket = connect(url, { transports: ['websocket'], forceNew: true })
+    sockets.push(socket)
+
+    let latest: GameState | undefined
+    const waiters: { match: (s: GameState) => boolean; resolve: (s: GameState) => void }[] = []
+
+    socket.on('state', (state: GameState) => {
+      latest = state
+      for (const waiter of waiters.splice(0)) {
+        if (waiter.match(state)) waiter.resolve(state)
+        else waiters.push(waiter)
+      }
+    })
+
+    const client: Client = {
+      socket,
+      latest: () => latest,
+      until: (match) =>
+        new Promise((res, rej) => {
+          if (latest && match(latest)) return res(latest)
+          const timer = setTimeout(() => rej(new Error('timed out waiting for state')), 2000)
+          waiters.push({
+            match,
+            resolve: (s) => {
+              clearTimeout(timer)
+              res(s)
+            },
+          })
+        }),
+      ask: (event, payload) =>
+        new Promise((res) => {
+          if (payload === undefined) socket.emit(event, res)
+          else socket.emit(event, payload, res)
+        }),
+      buzz: () => socket.emit('buzz'),
+    }
+
+    socket.on('connect', () => resolve(client))
+  })
+}
+
+beforeEach(async () => {
+  server = await buildServer()
+  await server.app.listen({ port: 0, host: '127.0.0.1' })
+  const address = server.app.server.address()
+  if (!address || typeof address === 'string') throw new Error('no address')
+  url = `http://127.0.0.1:${address.port}`
+})
+
+afterEach(async () => {
+  for (const socket of sockets.splice(0)) socket.disconnect()
+  await server.close()
+})
+
+/** Host + two players, game started, sitting on the board. */
+async function seatedGame() {
+  const host = await open()
+  const created = await host.ask('createRoom')
+  const code: string = created.code
+
+  const p1 = await open()
+  const j1 = await p1.ask('joinRoom', { code, name: 'Mari' })
+  const p2 = await open()
+  const j2 = await p2.ask('joinRoom', { code, name: 'Jaan' })
+
+  await host.ask('startGame')
+  const boardState = await host.until((s) => s.phase === 'board')
+  const firstClue = boardState.categories[0]!.clues[0]!
+
+  return { host, p1, p2, code, j1, j2, clueId: firstClue.id, value: firstClue.value }
+}
+
+describe('room and identity', () => {
+  it('creates a room and hands the host a token', async () => {
+    const host = await open()
+    const res = await host.ask('createRoom')
+    expect(res.ok).toBe(true)
+    expect(res.code).toHaveLength(4)
+    expect(res.hostToken).toBeTruthy()
+  })
+
+  it('rejects a join for an unknown room code', async () => {
+    const player = await open()
+    const res = await player.ask('joinRoom', { code: 'ZZZZ', name: 'Mari' })
+    expect(res.ok).toBe(false)
+  })
+
+  it('keeps the seat and score when a phone drops, and restores it on rejoin', async () => {
+    const { host, p1, p2, code, j1, clueId } = await seatedGame()
+
+    // Win a clue so there is a score worth preserving.
+    await host.ask('openClue', { clueId })
+    p1.buzz()
+    await host.until((s) => s.phase === 'locked')
+    await host.ask('award', { correct: true })
+    const scored = await host.until((s) => s.phase === 'board')
+    expect(scored.players.find((p) => p.id === j1.playerId)!.score).toBe(100)
+
+    // Backgrounded phone: the socket drops, the seat is held but marked away.
+    p1.socket.disconnect()
+    const away = await p2.until((s) =>
+      s.players.some((p) => p.id === j1.playerId && !p.connected),
+    )
+    expect(away.players).toHaveLength(2)
+
+    const back = await open()
+    const res = await back.ask('rejoin', {
+      code,
+      playerId: j1.playerId,
+      token: j1.token,
+    })
+    expect(res.ok).toBe(true)
+
+    const restored = await back.until((s) =>
+      s.players.some((p) => p.id === j1.playerId && p.connected),
+    )
+    expect(restored.players.find((p) => p.id === j1.playerId)!.score).toBe(100)
+  })
+
+  it('refuses a rejoin carrying the wrong token', async () => {
+    const { code, j1 } = await seatedGame()
+    const impostor = await open()
+    const res = await impostor.ask('rejoin', {
+      code,
+      playerId: j1.playerId,
+      token: 'not-the-token',
+    })
+    expect(res.ok).toBe(false)
+  })
+})
+
+describe('buzz race', () => {
+  it('locks exactly one player when two buzz together', async () => {
+    const { host, p1, p2, clueId } = await seatedGame()
+    await host.ask('openClue', { clueId })
+    await p1.until((s) => s.phase === 'clueOpen')
+
+    let lockedEvents = 0
+    p1.socket.on('locked', () => lockedEvents++)
+
+    p1.buzz()
+    p2.buzz()
+
+    const locked = await host.until((s) => s.phase === 'locked')
+    await wait(150)
+
+    expect(locked.lockedBy).toBeTruthy()
+    expect(lockedEvents).toBe(1)
+  })
+
+  it('ignores a buzz before the clue is open', async () => {
+    const { host, p1, clueId } = await seatedGame()
+    p1.buzz()
+    await wait(100)
+
+    await host.ask('openClue', { clueId })
+    const state = await host.until((s) => s.phase === 'clueOpen')
+    expect(state.lockedBy).toBeNull()
+  })
+
+  it('locks a wrong answerer out but re-arms everyone else', async () => {
+    const { host, p1, p2, clueId, value, j1, j2 } = await seatedGame()
+    await host.ask('openClue', { clueId })
+    await p1.until((s) => s.phase === 'clueOpen')
+
+    p1.buzz()
+    await host.until((s) => s.phase === 'locked')
+    await host.ask('award', { correct: false })
+
+    const reopened = await host.until((s) => s.phase === 'clueOpen')
+    expect(reopened.lockedOut).toContain(j1.playerId)
+    expect(reopened.players.find((p) => p.id === j1.playerId)!.score).toBe(-value)
+
+    // The locked-out player's further buzzes are dead; the other player wins.
+    p1.buzz()
+    await wait(50)
+    p2.buzz()
+    const second = await host.until((s) => s.phase === 'locked')
+    expect(second.lockedBy).toBe(j2.playerId)
+  })
+
+  it('re-arms the whole table on resetBuzzer', async () => {
+    const { host, p1, clueId, j1 } = await seatedGame()
+    await host.ask('openClue', { clueId })
+    await p1.until((s) => s.phase === 'clueOpen')
+
+    p1.buzz()
+    await host.until((s) => s.phase === 'locked')
+    await host.ask('award', { correct: false })
+    await host.until((s) => s.phase === 'clueOpen')
+
+    await host.ask('resetBuzzer')
+    const reset = await host.until((s) => s.lockedOut.length === 0)
+    expect(reset.phase).toBe('clueOpen')
+
+    p1.buzz()
+    const locked = await host.until((s) => s.phase === 'locked')
+    expect(locked.lockedBy).toBe(j1.playerId)
+  })
+})
+
+describe('host authority', () => {
+  it('refuses host actions from a player socket', async () => {
+    const { p1, clueId } = await seatedGame()
+    expect((await p1.ask('openClue', { clueId })).ok).toBe(false)
+    expect((await p1.ask('startGame')).ok).toBe(false)
+    expect((await p1.ask('award', { correct: true })).ok).toBe(false)
+  })
+
+  it('never sends the answer to players, only to the host', async () => {
+    const { host, p1, clueId } = await seatedGame()
+    await host.ask('openClue', { clueId })
+
+    const playerState = await p1.until((s) => s.activeClue !== null)
+    const hostState = await host.until((s) => s.activeClue !== null)
+
+    expect(playerState.activeClue!.answer).toBeUndefined()
+    expect(hostState.activeClue!.answer).toBeTruthy()
+    expect(playerState.isHost).toBe(false)
+    expect(hostState.isHost).toBe(true)
+  })
+
+  it('will not reopen a clue that has already been played', async () => {
+    const { host, p1, clueId } = await seatedGame()
+    await host.ask('openClue', { clueId })
+    await p1.until((s) => s.phase === 'clueOpen')
+    await host.ask('closeClue')
+    await host.until((s) => s.phase === 'board')
+
+    expect((await host.ask('openClue', { clueId })).ok).toBe(false)
+  })
+})
