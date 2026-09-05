@@ -21,6 +21,12 @@ export const RejoinInput = z.object({
 });
 export type RejoinInput = z.infer<typeof RejoinInput>;
 
+export const CreateRoomInput = z.object({
+    /** Which stored board the room should be played from. */
+    boardId: z.string().min(1),
+});
+export type CreateRoomInput = z.infer<typeof CreateRoomInput>;
+
 export const HostRejoinInput = z.object({
     code: roomCode,
     hostToken: z.string().min(1),
@@ -53,7 +59,10 @@ export type RejoinResult = Result<Record<string, never>>;
 export type ActionResult = Result<Record<string, never>>;
 
 export interface ClientToServerEvents {
-    createRoom: (cb: (res: CreateRoomResult) => void) => void;
+    createRoom: (
+        input: CreateRoomInput,
+        cb: (res: CreateRoomResult) => void,
+    ) => void;
     hostRejoin: (
         input: HostRejoinInput,
         cb: (res: RejoinResult) => void,
