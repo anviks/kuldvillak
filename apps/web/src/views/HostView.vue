@@ -101,21 +101,6 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
         </header>
 
         <p
-            v-if="game.state && !game.state.screenConnected"
-            class="mb-4 rounded-lg bg-villak-tile/30 px-4 py-3 text-white/80"
-        >
-            Ava
-            <a
-                :href="boardUrl"
-                target="_blank"
-                class="font-bold text-villak-gold underline"
-                >tabloo</a
-            >
-            suurel ekraanil — mängijad näevad sealt kategooriaid, küsimusi ja
-            punkte. See konsool on mõeldud ainult sulle: siin on vastused.
-        </p>
-
-        <p
             v-if="problem"
             class="mb-4 rounded-lg bg-red-500/15 px-4 py-3 text-red-300"
         >
