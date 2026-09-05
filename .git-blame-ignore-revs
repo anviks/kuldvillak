@@ -1,0 +1,11 @@
+# Revisions listed here are skipped by `git blame`, so a mechanical change
+# does not show up as the author of every line it touched.
+#
+# Enable locally with:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# GitHub, GitLab and Gitea honour this file automatically.
+#
+# Only add commits that provably changed no behaviour.
+
+# style: format the codebase with prettier
+0ede471082e2e19dab52fc58330bf965cd06702f
