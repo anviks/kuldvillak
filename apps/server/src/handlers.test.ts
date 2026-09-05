@@ -397,19 +397,6 @@ describe("who picks next", () => {
         expect(lobby.control).toBeNull();
     });
 
-    it("lets the host move the pick to another player", async () => {
-        const { host, j1, j2 } = await seatedGame();
-        // j1 holds it by default, so moving it to j2 is a real change --
-        // asserting it lands on j1 would pass even if setControl did nothing.
-        expect(host.latest()!.control).toBe(j1.playerId);
-
-        const res = await host.ask("setControl", { playerId: j2.playerId });
-        expect(res.ok).toBe(true);
-
-        const state = await host.until((s) => s.control === j2.playerId);
-        expect(state.control).toBe(j2.playerId);
-    });
-
     it("gives the pick to whoever answers correctly", async () => {
         const { host, p2, clueId, j2 } = await seatedGame();
         await host.ask("openClue", { clueId });
@@ -442,17 +429,5 @@ describe("who picks next", () => {
         const state = await host.until((s) => s.phase === "board");
         // Control stays with the player who held it, per the usual convention.
         expect(state.control).toBe(j1.playerId);
-    });
-
-    it("refuses to hand the pick to someone who is not in the room", async () => {
-        const { host } = await seatedGame();
-        const res = await host.ask("setControl", { playerId: "nobody" });
-        expect(res.ok).toBe(false);
-    });
-
-    it("refuses a control change from a player socket", async () => {
-        const { p1, j1 } = await seatedGame();
-        const res = await p1.ask("setControl", { playerId: j1.playerId });
-        expect(res.ok).toBe(false);
     });
 });

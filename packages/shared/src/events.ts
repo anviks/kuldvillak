@@ -33,12 +33,6 @@ export const HostRejoinInput = z.object({
 });
 export type HostRejoinInput = z.infer<typeof HostRejoinInput>;
 
-export const SetControlInput = z.object({
-    /** Null clears control, e.g. to re-prompt for who starts. */
-    playerId: z.string().min(1).nullable(),
-});
-export type SetControlInput = z.infer<typeof SetControlInput>;
-
 export const OpenClueInput = z.object({
     clueId: z.string().min(1),
 });
@@ -87,10 +81,6 @@ export interface ClientToServerEvents {
     closeClue: (cb: (res: ActionResult) => void) => void;
     award: (input: AwardInput, cb: (res: ActionResult) => void) => void;
     resetBuzzer: (cb: (res: ActionResult) => void) => void;
-    setControl: (
-        input: SetControlInput,
-        cb: (res: ActionResult) => void,
-    ) => void;
 
     buzz: () => void;
 }

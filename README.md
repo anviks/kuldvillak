@@ -86,9 +86,8 @@ shape settles and there is data worth preserving.
   that a correct answer takes control, and a wrong one deliberately leaves it
   alone, so if nobody answers correctly it stays with whoever chose the clue.
   If the holder's seat finally expires the pick passes on, so the board is
-  never left without a picker. The host can move it by clicking a player, and
-  can always open any clue regardless -- the badge exists to save the host
-  remembering, not to argue with the table.
+  never left without a picker. The host can open any clue regardless -- the
+  badge exists to save the host remembering, not to argue with the table.
 - **Answers never reach players.** The host socket gets a separate, richer snapshot;
   the board screen and phones receive the same state with `answer` stripped.
 - **Seats outlive connections.** iOS Safari suspends backgrounded pages, so a locked
