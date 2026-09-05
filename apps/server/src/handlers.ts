@@ -51,6 +51,46 @@ export function registerHandlers(
     registry: RoomRegistry,
     loadBoard: (boardId: string) => Board | null,
 ): void {
+    /**
+     * Releases every room this socket is attached to, in any role.
+     *
+     * Without this, hosting a second game left the socket registered as host
+     * of both. findHostBySocket returns the first match in insertion order --
+     * the *older* room -- so every host action silently applied to the
+     * abandoned game while the console showed the new one, and players in the
+     * new room were never started. Channel membership leaked the same way, so
+     * the host received both rooms' broadcasts and whichever landed last won.
+     *
+     * Loops rather than handling a single room, because the whole point is
+     * that more than one attachment may already exist.
+     */
+    function detachFromRooms(socket: TypedSocket): void {
+        for (;;) {
+            const hosted = registry.findHostBySocket(socket.id);
+            if (!hosted) break;
+            hosted.hostSocketId = null;
+            broadcast(io, hosted);
+        }
+
+        for (;;) {
+            const seat = registry.findBySocket(socket.id);
+            if (!seat) break;
+            const { room, player } = seat;
+            // Hold the seat as if they had simply dropped, so a misclick does
+            // not cost anyone their score.
+            registry.holdSeat(room, player, () => broadcast(io, room));
+            broadcast(io, room);
+        }
+
+        // Projector screens are not tracked in the registry at all, so clear
+        // channel membership directly. Copy first: leaving mutates the set.
+        for (const channel of [...socket.rooms]) {
+            if (channel.startsWith("room:") || channel.startsWith("host:")) {
+                socket.leave(channel);
+            }
+        }
+    }
+
     io.on("connection", (socket: TypedSocket) => {
         /** Resolves the room this socket hosts, or null if it isn't a host. */
         const asHost = (): Room | null => registry.findHostBySocket(socket.id);
@@ -61,6 +101,8 @@ export function registerHandlers(
 
             const board = loadBoard(parsed.data.boardId);
             if (!board) return reply(cb, fail("Tabelit ei leitud"));
+
+            detachFromRooms(socket);
 
             const room = registry.create(board);
             room.hostSocketId = socket.id;
@@ -80,6 +122,8 @@ export function registerHandlers(
                 return reply(cb, fail("Vale võti"));
             }
 
+            detachFromRooms(socket);
+
             room.hostSocketId = socket.id;
             socket.join(roomChannel(room.code));
             socket.join(hostChannel(room.code));
@@ -94,6 +138,7 @@ export function registerHandlers(
             const room = registry.get(parsed.data.code);
             if (!room) return reply(cb, fail("Mängu ei leitud"));
 
+            detachFromRooms(socket);
             const player = registry.addPlayer(
                 room,
                 parsed.data.name,
@@ -116,6 +161,7 @@ export function registerHandlers(
                 return reply(cb, fail("Koht on aegunud"));
             }
 
+            detachFromRooms(socket);
             registry.reattach(room, player, socket.id);
             socket.join(roomChannel(room.code));
             reply(cb, OK);
@@ -127,6 +173,7 @@ export function registerHandlers(
             const room = registry.get(code);
             if (!room) return reply(cb, fail("Mängu ei leitud"));
 
+            detachFromRooms(socket);
             socket.join(roomChannel(room.code));
             reply(cb, OK);
             socket.emit("state", serialize(room, false));

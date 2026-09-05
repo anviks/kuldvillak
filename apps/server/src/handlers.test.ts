@@ -522,3 +522,67 @@ describe("clue ordering", () => {
         expect(state.categories[1]!.clues[1]!.openable).toBe(false);
     });
 });
+
+describe("hosting a second game", () => {
+    it("acts on the new room, not the one hosted before it", async () => {
+        const host = await open();
+        await host.ask("createRoom", { boardId: server.demoBoardId });
+        const second = await host.ask("createRoom", {
+            boardId: server.demoBoardId,
+        });
+
+        const player = await open();
+        await player.ask("joinRoom", { code: second.code, name: "Mari" });
+
+        // Must start the room the host is actually looking at.
+        await host.ask("startGame");
+        const state = await player.until((s) => s.phase === "board");
+        expect(state.code).toBe(second.code);
+    });
+
+    it("stops sending the host the old room's state", async () => {
+        const host = await open();
+        const first = await host.ask("createRoom", {
+            boardId: server.demoBoardId,
+        });
+        const second = await host.ask("createRoom", {
+            boardId: server.demoBoardId,
+        });
+
+        // Someone joining the abandoned room must not reach this host at all.
+        const stray = await open();
+        await stray.ask("joinRoom", { code: first.code, name: "Jaan" });
+        await wait(150);
+
+        expect(host.latest()!.code).toBe(second.code);
+    });
+
+    it("releases the seat when a player joins a different room", async () => {
+        const host = await open();
+        const a = await host.ask("createRoom", { boardId: server.demoBoardId });
+        const host2 = await open();
+        const b = await host2.ask("createRoom", {
+            boardId: server.demoBoardId,
+        });
+
+        const player = await open();
+        await player.ask("joinRoom", { code: a.code, name: "Mari" });
+        await player.ask("joinRoom", { code: b.code, name: "Mari" });
+
+        // The player now belongs to b, and buzzing must land there.
+        await host2.ask("startGame");
+        const board = await host2.until((s) => s.phase === "board");
+        await host2.ask("openClue", {
+            clueId: board.categories[0]!.clues[0]!.id,
+        });
+        player.buzz();
+
+        const locked = await host2.until((s) => s.phase === "locked");
+        expect(locked.lockedBy).toBeTruthy();
+        // And the abandoned room shows them as gone.
+        const strayState = await host.until((s) =>
+            s.players.every((p) => !p.connected),
+        );
+        expect(strayState.players).toHaveLength(1);
+    });
+});

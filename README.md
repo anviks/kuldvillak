@@ -95,6 +95,11 @@ shape settles and there is data worth preserving.
   opened clue is spoiled and cannot be un-seen.
 - **Answers never reach players.** The host socket gets a separate, richer snapshot;
   the board screen and phones receive the same state with `answer` stripped.
+- **A socket belongs to one room at a time.** Every attachment point releases
+  whatever the socket was attached to first. Hosting a second game otherwise
+  left the socket registered as host of both, and host lookups return the
+  _oldest_ match -- so actions silently applied to the abandoned game while the
+  console displayed the new one.
 - **Seats outlive connections.** iOS Safari suspends backgrounded pages, so a locked
   phone _will_ drop its socket — this is the normal path, not an edge case. Players
   are marked disconnected but keep their name and score for a 5-minute grace period,
