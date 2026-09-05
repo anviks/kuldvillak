@@ -1,0 +1,154 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { useWakeLock } from '@vueuse/core'
+import { MAX_NAME_LENGTH } from '@kuldvillak/shared'
+import { useGameStore } from '../stores/game'
+import { clearIdentity, loadIdentity, saveIdentity } from '../identity'
+import { buzz, joinRoom, rejoin, socket } from '../socket'
+
+const props = defineProps<{ code: string }>()
+const game = useGameStore()
+
+const playerId = ref<string | null>(null)
+const name = ref('')
+const joining = ref(false)
+const problem = ref<string | null>(null)
+
+// Keeps the screen awake between clues; needs HTTPS, which the tunnel provides.
+const { isSupported: wakeLockSupported, request: requestWakeLock } = useWakeLock()
+
+const me = computed(() =>
+  game.state?.players.find((p) => p.id === playerId.value) ?? null,
+)
+const lockedOut = computed(
+  () => !!playerId.value && !!game.state?.lockedOut.includes(playerId.value),
+)
+const iHaveTheBuzzer = computed(
+  () => !!playerId.value && game.state?.lockedBy === playerId.value,
+)
+const armed = computed(() => game.phase === 'clueOpen' && !lockedOut.value)
+
+/** Reattaches to the stored seat; called on mount and on every reconnect. */
+async function attach() {
+  const identity = loadIdentity(props.code)
+  if (!identity) return
+  const res = await rejoin(props.code, identity.playerId, identity.token)
+  if (res.ok) {
+    playerId.value = identity.playerId
+    name.value = identity.name
+  } else {
+    // Seat expired or the server restarted: fall back to the name form.
+    clearIdentity(props.code)
+    playerId.value = null
+    problem.value = res.error
+  }
+}
+
+onMounted(() => {
+  attach()
+  socket.on('connect', () => {
+    if (playerId.value) attach()
+  })
+})
+
+async function join() {
+  const trimmed = name.value.trim()
+  if (!trimmed) return
+  joining.value = true
+  problem.value = null
+
+  const res = await joinRoom(props.code, trimmed)
+  joining.value = false
+  if (!res.ok) {
+    problem.value = res.error
+    return
+  }
+
+  playerId.value = res.playerId
+  saveIdentity(props.code, {
+    playerId: res.playerId,
+    token: res.token,
+    name: trimmed,
+  })
+  // Requested inside a user gesture, which is where browsers allow it.
+  if (wakeLockSupported.value) requestWakeLock('screen').catch(() => {})
+}
+
+function onBuzz() {
+  if (!armed.value) return
+  buzz()
+  navigator.vibrate?.(60)
+}
+</script>
+
+<template>
+  <main class="flex min-h-screen flex-col">
+    <!-- Name entry -->
+    <section
+      v-if="!playerId"
+      class="m-auto w-full max-w-sm space-y-5 px-6"
+    >
+      <header class="text-center">
+        <p class="text-sm uppercase tracking-widest text-white/40">Mäng</p>
+        <p class="text-4xl font-black tracking-[0.2em] text-villak-gold">{{ code }}</p>
+      </header>
+      <input
+        v-model="name"
+        :maxlength="MAX_NAME_LENGTH"
+        placeholder="Sinu nimi"
+        autocomplete="given-name"
+        class="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-4 text-center text-2xl font-bold focus:border-villak-gold focus:outline-none"
+        @keyup.enter="join"
+      />
+      <button
+        class="tap w-full rounded-xl bg-villak-gold px-6 py-4 text-xl font-bold text-villak-ink disabled:opacity-40"
+        :disabled="joining || !name.trim()"
+        @click="join"
+      >
+        {{ joining ? 'Liitun…' : 'Liitu' }}
+      </button>
+      <p v-if="problem" class="text-center text-sm text-red-400">{{ problem }}</p>
+    </section>
+
+    <!-- Buzzer -->
+    <template v-else>
+      <header class="flex items-center justify-between px-5 py-4">
+        <span class="text-lg font-bold">{{ me?.name }}</span>
+        <span
+          class="font-mono text-2xl font-black"
+          :class="(me?.score ?? 0) < 0 ? 'text-red-400' : 'text-villak-gold'"
+        >
+          {{ me?.score ?? 0 }}
+        </span>
+      </header>
+
+      <!--
+        pointerdown, not click: click waits for the gesture to finish, which is
+        dead weight in a race decided by arrival order at the server.
+      -->
+      <button
+        class="tap m-5 flex flex-1 flex-col items-center justify-center rounded-[2.5rem] text-center transition-transform duration-75"
+        :class="{
+          'bg-villak-gold text-villak-ink active:scale-[0.97]': armed,
+          'bg-emerald-500 text-white': iHaveTheBuzzer,
+          'bg-red-900/40 text-red-300': lockedOut && !iHaveTheBuzzer,
+          'bg-white/5 text-white/30': !armed && !iHaveTheBuzzer && !lockedOut,
+        }"
+        @pointerdown.prevent="onBuzz"
+      >
+        <span class="text-5xl font-black uppercase tracking-tight">
+          <template v-if="iHaveTheBuzzer">Sina vastad!</template>
+          <template v-else-if="lockedOut">Blokeeritud</template>
+          <template v-else-if="armed">Vajuta!</template>
+          <template v-else-if="game.phase === 'locked'">
+            {{ game.lockedPlayer?.name }}
+          </template>
+          <template v-else>Oota…</template>
+        </span>
+        <span v-if="game.phase === 'lobby'" class="mt-3 text-lg font-medium">
+          Ootame mängu algust
+        </span>
+      </button>
+    </template>
+  </main>
+</template>

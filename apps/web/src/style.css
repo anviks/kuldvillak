@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@theme {
+  --color-villak-deep: #0b1b4d;
+  --color-villak-tile: #1637a8;
+  --color-villak-tile-hover: #1e46cc;
+  --color-villak-gold: #f0b323;
+  --color-villak-ink: #050d28;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-villak-ink);
+  color: white;
+  font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  /* Stops iOS rubber-band scroll from making the buzzer feel loose. */
+  overscroll-behavior: none;
+}
+
+/* Applied to anything meant to be tapped hard and fast. */
+.tap {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
