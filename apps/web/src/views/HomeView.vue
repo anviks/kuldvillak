@@ -4,10 +4,9 @@ import { useRouter } from "vue-router";
 import {
     normalizeRoomCode,
     ROOM_CODE_LENGTH,
-    type StoredBoard,
+    type BoardSummary,
 } from "@kuldvillak/shared";
 import * as api from "../api";
-import { forgetBoard, listStoredBoards, rememberBoard } from "../stored-boards";
 import { createRoom } from "../socket";
 import { saveHostToken } from "../identity";
 
@@ -15,26 +14,43 @@ const router = useRouter();
 const code = ref("");
 const busy = ref(false);
 const error = ref<string | null>(null);
-const boards = ref<StoredBoard[]>([]);
+const boards = ref<BoardSummary[]>([]);
+const email = ref<string | null>(null);
+const signedOut = ref(false);
+const loading = ref(true);
 
-onMounted(() => {
-    boards.value = listStoredBoards();
-});
+function handle(e: unknown, fallback: string) {
+    if (e instanceof api.ApiError && e.isUnauthenticated) {
+        signedOut.value = true;
+        return;
+    }
+    error.value = e instanceof api.ApiError ? e.message : fallback;
+}
+
+async function load() {
+    loading.value = true;
+    try {
+        const [me, mine] = await Promise.all([api.fetchMe(), api.listBoards()]);
+        email.value = me.email;
+        boards.value = mine;
+        signedOut.value = false;
+    } catch (e) {
+        handle(e, "Tabelite laadimine ebaõnnestus");
+    } finally {
+        loading.value = false;
+    }
+}
+
+onMounted(load);
 
 async function newBoard() {
     busy.value = true;
     error.value = null;
     try {
-        const { board, editToken } = await api.createBoard();
-        rememberBoard({ id: board.id, editToken, title: board.title });
+        const board = await api.createBoard();
         router.push(`/boards/${board.id}/edit`);
     } catch (e) {
-        // Carry the server's reason through: a bare failure message hides
-        // whether this was a 404, a 403 or the API being unreachable.
-        error.value =
-            e instanceof api.ApiError
-                ? `Tabeli loomine ebaõnnestus (${e.status}): ${e.message}`
-                : "Tabeli loomine ebaõnnestus — server ei vasta";
+        handle(e, "Tabeli loomine ebaõnnestus");
     } finally {
         busy.value = false;
     }
@@ -53,11 +69,16 @@ async function host(boardId: string) {
     router.push(`/host/${res.code}`);
 }
 
-function remove(boardId: string) {
-    // Only forgets it locally; the board itself stays on the server, still
-    // reachable by anyone holding its link.
-    forgetBoard(boardId);
-    boards.value = listStoredBoards();
+async function remove(board: BoardSummary) {
+    if (!confirm(`Kustutada "${board.title}"? Seda ei saa tagasi võtta.`)) {
+        return;
+    }
+    try {
+        await api.deleteBoard(board.id);
+        boards.value = boards.value.filter((b) => b.id !== board.id);
+    } catch (e) {
+        handle(e, "Kustutamine ebaõnnestus");
+    }
 }
 
 function join() {
@@ -81,60 +102,9 @@ function join() {
             <p class="mt-2 text-white/60">Telefonid on nupud.</p>
         </header>
 
+        <!-- Joining never needs an account, so this section comes first and
+             stays usable whatever the sign-in state is. -->
         <section class="space-y-3">
-            <div class="flex items-baseline justify-between">
-                <h2
-                    class="text-sm font-medium tracking-widest text-white/50 uppercase"
-                >
-                    Minu tabelid
-                </h2>
-                <button
-                    class="tap text-sm font-semibold text-villak-gold disabled:opacity-40"
-                    :disabled="busy"
-                    @click="newBoard"
-                >
-                    + Uus tabel
-                </button>
-            </div>
-
-            <p
-                v-if="!boards.length"
-                class="rounded-xl bg-white/5 px-4 py-6 text-center text-white/40"
-            >
-                Sul pole veel tabeleid. Loo uus või ava saadud muutmislink.
-            </p>
-
-            <ul v-else class="space-y-2">
-                <li
-                    v-for="board in boards"
-                    :key="board.id"
-                    class="flex items-center gap-2 rounded-xl bg-white/5 px-4 py-3"
-                >
-                    <RouterLink
-                        :to="`/boards/${board.id}/edit`"
-                        class="min-w-0 flex-1 truncate font-semibold hover:text-villak-gold"
-                    >
-                        {{ board.title }}
-                    </RouterLink>
-                    <button
-                        class="tap rounded-lg bg-villak-gold px-3 py-1.5 text-sm font-bold text-villak-ink disabled:opacity-40"
-                        :disabled="busy"
-                        @click="host(board.id)"
-                    >
-                        Alusta
-                    </button>
-                    <button
-                        title="Eemalda nimekirjast"
-                        class="tap px-1 text-white/25 hover:text-red-400"
-                        @click="remove(board.id)"
-                    >
-                        ×
-                    </button>
-                </li>
-            </ul>
-        </section>
-
-        <section class="space-y-3 border-t border-white/10 pt-6">
             <label
                 class="block text-sm font-medium tracking-widest text-white/50 uppercase"
                 for="code"
@@ -159,6 +129,82 @@ function join() {
                     Mine
                 </button>
             </div>
+        </section>
+
+        <section class="space-y-3 border-t border-white/10 pt-6">
+            <div class="flex items-baseline justify-between">
+                <h2
+                    class="text-sm font-medium tracking-widest text-white/50 uppercase"
+                >
+                    Minu tabelid
+                </h2>
+                <button
+                    v-if="!signedOut"
+                    class="tap text-sm font-semibold text-villak-gold disabled:opacity-40"
+                    :disabled="busy"
+                    @click="newBoard"
+                >
+                    + Uus tabel
+                </button>
+            </div>
+
+            <p
+                v-if="signedOut"
+                class="rounded-xl bg-white/5 px-4 py-6 text-center text-white/60"
+            >
+                Tabelite loomiseks pead olema sisse logitud.
+                <a href="/" class="font-bold text-villak-gold underline"
+                    >Laadi leht uuesti</a
+                >
+                sisselogimiseks.
+            </p>
+
+            <p
+                v-else-if="loading"
+                class="rounded-xl bg-white/5 px-4 py-6 text-center text-white/40"
+            >
+                Laadin…
+            </p>
+
+            <p
+                v-else-if="!boards.length"
+                class="rounded-xl bg-white/5 px-4 py-6 text-center text-white/40"
+            >
+                Sul pole veel tabeleid. Loo esimene.
+            </p>
+
+            <ul v-else class="space-y-2">
+                <li
+                    v-for="board in boards"
+                    :key="board.id"
+                    class="flex items-center gap-2 rounded-xl bg-white/5 px-4 py-3"
+                >
+                    <RouterLink
+                        :to="`/boards/${board.id}/edit`"
+                        class="min-w-0 flex-1 truncate font-semibold hover:text-villak-gold"
+                    >
+                        {{ board.title }}
+                    </RouterLink>
+                    <button
+                        class="tap rounded-lg bg-villak-gold px-3 py-1.5 text-sm font-bold text-villak-ink disabled:opacity-40"
+                        :disabled="busy"
+                        @click="host(board.id)"
+                    >
+                        Alusta
+                    </button>
+                    <button
+                        title="Kustuta tabel"
+                        class="tap px-1 text-white/25 hover:text-red-400"
+                        @click="remove(board)"
+                    >
+                        ×
+                    </button>
+                </li>
+            </ul>
+
+            <p v-if="email" class="text-right text-xs text-white/30">
+                {{ email }}
+            </p>
         </section>
 
         <p v-if="error" class="text-center text-sm text-red-400">{{ error }}</p>

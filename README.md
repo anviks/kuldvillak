@@ -61,16 +61,17 @@ Boards are edited over plain HTTP rather than the socket -- authoring is not a
 realtime, multi-party activity, and keeping it REST leaves the game state machine
 untouched.
 
-There are no accounts. Authorisation is two secrets:
+Authoring requires a signed-in user and a board belongs to whoever created it.
+Only the owner may read, edit, host or delete it. A board owned by someone else
+answers **404, not 403**, so the API never confirms which board ids exist to
+people who cannot see them.
 
-- the **board id** is unguessable and grants read access (the host needs answers,
-  and players never fetch boards directly)
-- the **edit token**, sent in an `X-Edit-Token` header, grants write access
+**Players never sign in.** Joining is a room code and a name, and always will be
+-- nobody signs up to press a buzzer. Only `POST /api/boards`, the editor, and
+hosting need an identity.
 
-The token is returned exactly once, at creation, and kept in `localStorage` along
-with the board id -- that list is the only record of which boards you authored.
-`/boards/:id/edit?k=<token>` is how you move editing rights to another browser, so
-treat that link as the password it is.
+The seeded demo board is deliberately ownerless: any signed-in user may host it,
+nobody may edit it, and it appears in no one's board list.
 
 Editing autosaves ~600ms after you stop typing. Saves are keyed per field, so
 touching two fields in quick succession saves both rather than the second
@@ -82,8 +83,48 @@ alter a game in progress. There is a test for exactly that.
 
 The database is a single SQLite file at `apps/server/data/kuldvillak.db`
 (`DATABASE_PATH` to override, `:memory:` in tests). Schema is applied with
-`CREATE TABLE IF NOT EXISTS` on startup; move to drizzle-kit migrations once the
-shape settles and there is data worth preserving.
+`CREATE TABLE IF NOT EXISTS` on startup, followed by a small migration step for
+columns added later. Note that WAL mode means the `.db` file alone is **not** the
+whole database -- copying it without the `-wal` sidecar silently gives you an
+empty or stale snapshot.
+
+## Authentication
+
+Cloudflare Access sits in front of the tunnel and authenticates authors; the app
+verifies the assertion it signs and uses the verified email as the owner id.
+There are no passwords, sessions or reset flows in this codebase.
+
+**The `Cf-Access-Jwt-Assertion` header is never trusted on its own.** Anything
+able to reach the origin directly could set it, which on a home server is not
+hypothetical. Only a valid signature from the team's JWKS, carrying the expected
+audience, counts.
+
+```bash
+CF_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
+CF_ACCESS_AUD=<application audience tag from the Access app>
+```
+
+Set up an Access application covering the authoring surface, and **leave the
+player paths ungated** or phones will be asked to log in:
+
+| path                                              | gated |
+| ------------------------------------------------- | ----- |
+| `/api/boards*`, `/api/me`, `/boards/*`            | yes   |
+| `/play/*`, `/screen/*`, `/socket.io/*`, `/health` | no    |
+
+Hosting authenticates over the socket handshake, so the Access cookie has to
+reach `/socket.io` for the host -- gating that path would break hosting while
+also breaking every player. Hosting is instead authorised inside the app, from
+the identity resolved on the handshake.
+
+Without both variables set, the server falls back to a **development
+authenticator** that treats every request as the same signed-in user
+(`x-dev-user` to act as someone else). That fallback refuses to run when
+`NODE_ENV=production`: the server declines to start rather than silently
+unlocking itself, which is the only safe response to a missing configuration.
+
+`INITIAL_OWNER_EMAIL` is read once, during the migration off the old edit-token
+model, to hand pre-existing boards to their author. It does nothing afterwards.
 
 ## How the realtime layer works
 

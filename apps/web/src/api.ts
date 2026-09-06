@@ -1,8 +1,4 @@
-import {
-    EDIT_TOKEN_HEADER,
-    type Board,
-    type CreatedBoard,
-} from "@kuldvillak/shared";
+import type { Board, BoardSummary, Me } from "@kuldvillak/shared";
 
 export class ApiError extends Error {
     constructor(
@@ -11,16 +7,20 @@ export class ApiError extends Error {
     ) {
         super(message);
     }
+
+    /** Signed out, or the Access session expired mid-visit. */
+    get isUnauthenticated(): boolean {
+        return this.status === 401;
+    }
 }
 
 async function request<T>(
     method: string,
     url: string,
-    opts: { token?: string; body?: unknown } = {},
+    opts: { body?: unknown } = {},
 ): Promise<T> {
     const headers: Record<string, string> = {};
     if (opts.body !== undefined) headers["content-type"] = "application/json";
-    if (opts.token) headers[EDIT_TOKEN_HEADER] = opts.token;
 
     const response = await fetch(url, {
         method,
@@ -37,61 +37,59 @@ async function request<T>(
             .catch(() => null);
         throw new ApiError(response.status, message ?? response.statusText);
     }
+
+    // 204 and friends carry no body; parsing one would throw.
+    if (
+        response.status === 204 ||
+        response.headers.get("content-length") === "0"
+    ) {
+        return undefined as T;
+    }
     return response.json() as Promise<T>;
 }
 
+export const fetchMe = () => request<Me>("GET", "/api/me");
+
+export const listBoards = () => request<BoardSummary[]>("GET", "/api/boards");
+
 export const createBoard = (title?: string) =>
-    request<CreatedBoard>("POST", "/api/boards", { body: { title } });
+    request<Board>("POST", "/api/boards", { body: { title } });
 
 export const fetchBoard = (boardId: string) =>
     request<Board>("GET", `/api/boards/${boardId}`);
 
-export const renameBoard = (boardId: string, token: string, title: string) =>
-    request<Board>("PATCH", `/api/boards/${boardId}`, {
-        token,
-        body: { title },
-    });
+export const deleteBoard = (boardId: string) =>
+    request<void>("DELETE", `/api/boards/${boardId}`);
+
+export const renameBoard = (boardId: string, title: string) =>
+    request<Board>("PATCH", `/api/boards/${boardId}`, { body: { title } });
 
 export const renameCategory = (
     boardId: string,
-    token: string,
     categoryId: string,
     title: string,
 ) =>
     request<Board>("PATCH", `/api/boards/${boardId}/categories/${categoryId}`, {
-        token,
         body: { title },
     });
 
 export const updateClue = (
     boardId: string,
-    token: string,
     clueId: string,
     patch: { question?: string; answer?: string; value?: number },
 ) =>
     request<Board>("PATCH", `/api/boards/${boardId}/clues/${clueId}`, {
-        token,
         body: patch,
     });
 
-export const addCategory = (boardId: string, token: string) =>
-    request<Board>("POST", `/api/boards/${boardId}/categories`, { token });
+export const addCategory = (boardId: string) =>
+    request<Board>("POST", `/api/boards/${boardId}/categories`);
 
-export const deleteCategory = (
-    boardId: string,
-    token: string,
-    categoryId: string,
-) =>
-    request<Board>(
-        "DELETE",
-        `/api/boards/${boardId}/categories/${categoryId}`,
-        { token },
-    );
+export const deleteCategory = (boardId: string, categoryId: string) =>
+    request<Board>("DELETE", `/api/boards/${boardId}/categories/${categoryId}`);
 
-export const addRow = (boardId: string, token: string) =>
-    request<Board>("POST", `/api/boards/${boardId}/rows`, { token });
+export const addRow = (boardId: string) =>
+    request<Board>("POST", `/api/boards/${boardId}/rows`);
 
-export const deleteRow = (boardId: string, token: string, position: number) =>
-    request<Board>("DELETE", `/api/boards/${boardId}/rows/${position}`, {
-        token,
-    });
+export const deleteRow = (boardId: string, position: number) =>
+    request<Board>("DELETE", `/api/boards/${boardId}/rows/${position}`);
