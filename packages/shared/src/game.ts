@@ -41,10 +41,19 @@ export interface Category {
     clues: Clue[];
 }
 
+/** The single wagering clue that ends a game, if the board has one. */
+export interface FinalClue {
+    category: string;
+    question: string;
+    answer: string;
+}
+
 export interface Board {
     id: string;
     title: string;
     categories: Category[];
+    /** Null when the board has no final round; that round is optional. */
+    final: FinalClue | null;
 }
 
 export interface Player {

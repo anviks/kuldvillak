@@ -1,4 +1,4 @@
-import type { Board, BoardSummary, Me } from "@kuldvillak/shared";
+import type { Board, BoardSummary, FinalClue, Me } from "@kuldvillak/shared";
 
 export class ApiError extends Error {
     constructor(
@@ -105,3 +105,9 @@ export const addRound = (boardId: string) =>
 
 export const removeLastRound = (boardId: string) =>
     request<Board>("DELETE", `/api/boards/${boardId}/rounds`);
+
+export const setFinal = (boardId: string, final: FinalClue) =>
+    request<Board>("PUT", `/api/boards/${boardId}/final`, { body: final });
+
+export const clearFinal = (boardId: string) =>
+    request<Board>("DELETE", `/api/boards/${boardId}/final`);

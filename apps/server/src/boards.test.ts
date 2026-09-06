@@ -542,3 +542,105 @@ describe("rounds", () => {
         expect(res.statusCode).toBe(404);
     });
 });
+
+describe("the final round", () => {
+    const FINAL = {
+        category: "Eesti loodus",
+        question: "Eesti riigilind",
+        answer: "Mis on suitsupääsuke?",
+    };
+
+    it("is absent from a new board, which is what makes it optional", async () => {
+        const board = await newBoard();
+        expect(board.final).toBeNull();
+    });
+
+    it("is added by writing one", async () => {
+        const board = await newBoard();
+        const res = await server.app.inject({
+            method: "PUT",
+            url: `/api/boards/${board.id}/final`,
+            headers: as(ALICE),
+            payload: FINAL,
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json<Board>().final).toEqual(FINAL);
+    });
+
+    it("is replaced rather than duplicated when written twice", async () => {
+        const board = await newBoard();
+        const put = (payload: typeof FINAL) =>
+            server.app.inject({
+                method: "PUT",
+                url: `/api/boards/${board.id}/final`,
+                headers: as(ALICE),
+                payload,
+            });
+
+        await put(FINAL);
+        const res = await put({ ...FINAL, question: "Eesti riigilill" });
+        expect(res.json<Board>().final!.question).toBe("Eesti riigilill");
+    });
+
+    it("is removed again", async () => {
+        const board = await newBoard();
+        await server.app.inject({
+            method: "PUT",
+            url: `/api/boards/${board.id}/final`,
+            headers: as(ALICE),
+            payload: FINAL,
+        });
+
+        const res = await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}/final`,
+            headers: as(ALICE),
+        });
+        expect(res.json<Board>().final).toBeNull();
+    });
+
+    it("goes with the board when the board is deleted", async () => {
+        const board = await newBoard();
+        await server.app.inject({
+            method: "PUT",
+            url: `/api/boards/${board.id}/final`,
+            headers: as(ALICE),
+            payload: FINAL,
+        });
+        await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}`,
+            headers: as(ALICE),
+        });
+
+        // Orphaned finals would attach themselves to a later board reusing
+        // the id, which nothing prevents at the database level but cascade.
+        const res = await server.app.inject({
+            url: `/api/boards/${board.id}`,
+            headers: as(ALICE),
+        });
+        expect(res.statusCode).toBe(404);
+    });
+
+    it("refuses a final from someone who does not own the board", async () => {
+        const board = await newBoard();
+        const res = await server.app.inject({
+            method: "PUT",
+            url: `/api/boards/${board.id}/final`,
+            headers: as(BOB),
+            payload: FINAL,
+        });
+        expect(res.statusCode).toBe(404);
+    });
+
+    it("ships on the ready-made board", async () => {
+        const res = await server.app.inject({
+            url: `/api/boards/${DEMO_BOARD_ID}`,
+            headers: as(ALICE),
+        });
+        const final = res.json<Board>().final;
+        expect(final).not.toBeNull();
+        expect(final!.question.trim()).not.toBe("");
+        expect(final!.answer.trim()).not.toBe("");
+    });
+});

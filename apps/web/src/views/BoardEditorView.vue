@@ -116,6 +116,20 @@ function onClueInput(clue: Clue, field: "question" | "answer", value: string) {
     );
 }
 
+/**
+ * The final is written straight through rather than autosaved per keystroke:
+ * it is one small form, and a half-written final clue is worse than none.
+ */
+function onFinalInput(
+    field: "category" | "question" | "answer",
+    value: string,
+) {
+    if (!board.value?.final || !canEdit.value) return;
+    board.value.final[field] = value;
+    const final = { ...board.value.final };
+    queue("final", () => api.setFinal(props.id, final));
+}
+
 function onValueInput(clue: Clue, raw: string) {
     if (!canEdit.value) return;
     const value = Number(raw);
@@ -345,6 +359,83 @@ async function host() {
                     + Rida
                 </button>
             </div>
+
+            <!-- The final round: optional, so its absence is the default. -->
+            <section class="mt-8 border-t border-white/10 pt-6">
+                <div class="flex items-center justify-between">
+                    <h2
+                        class="text-sm font-medium tracking-widest text-white/50 uppercase"
+                    >
+                        Finaal
+                    </h2>
+                    <button
+                        v-if="canEdit"
+                        class="tap text-sm font-semibold text-villak-gold"
+                        @click="
+                            board.final
+                                ? structural(() => api.clearFinal(id))
+                                : structural(() =>
+                                      api.setFinal(id, {
+                                          category: '',
+                                          question: '',
+                                          answer: '',
+                                      }),
+                                  )
+                        "
+                    >
+                        {{ board.final ? "Eemalda finaal" : "+ Lisa finaal" }}
+                    </button>
+                </div>
+
+                <p v-if="!board.final" class="mt-3 text-sm text-white/40">
+                    Finaalita mäng lõpeb viimase küsimusega.
+                </p>
+
+                <div
+                    v-else
+                    class="mt-3 space-y-3 rounded-2xl bg-villak-deep p-5"
+                >
+                    <input
+                        :value="board.final.category"
+                        :disabled="!canEdit"
+                        placeholder="Kategooria"
+                        maxlength="40"
+                        class="w-full rounded-lg bg-white/5 px-3 py-2 placeholder:text-white/25 focus:ring-2 focus:ring-villak-gold focus:outline-none disabled:opacity-60"
+                        @input="
+                            onFinalInput(
+                                'category',
+                                ($event.target as HTMLInputElement).value,
+                            )
+                        "
+                    />
+                    <textarea
+                        :value="board.final.question"
+                        :disabled="!canEdit"
+                        rows="2"
+                        placeholder="Küsimus"
+                        class="w-full rounded-lg bg-white/5 px-3 py-2 placeholder:text-white/25 focus:ring-2 focus:ring-villak-gold focus:outline-none disabled:opacity-60"
+                        @input="
+                            onFinalInput(
+                                'question',
+                                ($event.target as HTMLTextAreaElement).value,
+                            )
+                        "
+                    ></textarea>
+                    <textarea
+                        :value="board.final.answer"
+                        :disabled="!canEdit"
+                        rows="2"
+                        placeholder="Vastus"
+                        class="w-full rounded-lg bg-white/5 px-3 py-2 placeholder:text-white/25 focus:ring-2 focus:ring-villak-gold focus:outline-none disabled:opacity-60"
+                        @input="
+                            onFinalInput(
+                                'answer',
+                                ($event.target as HTMLTextAreaElement).value,
+                            )
+                        "
+                    ></textarea>
+                </div>
+            </section>
 
             <!-- Editing one clue at a time keeps the cells readable; inline
                  textareas in a 5x5 grid are unusable on anything but a desktop. -->

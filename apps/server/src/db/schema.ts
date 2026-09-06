@@ -68,3 +68,16 @@ export const rooms = sqliteTable("rooms", {
     state: text("state").notNull(),
     updatedAt: integer("updated_at").notNull(),
 });
+
+/**
+ * The final clue, at most one per board. A row here is what makes a board have
+ * a final round at all -- absence is how the round stays optional.
+ */
+export const finals = sqliteTable("finals", {
+    boardId: text("board_id")
+        .primaryKey()
+        .references(() => boards.id, { onDelete: "cascade" }),
+    category: text("category").notNull().default(""),
+    question: text("question").notNull().default(""),
+    answer: text("answer").notNull().default(""),
+});

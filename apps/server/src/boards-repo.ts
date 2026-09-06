@@ -9,9 +9,10 @@ import {
     valueForRow,
     type Board,
     type BoardSummary,
+    type FinalClue,
 } from "@kuldvillak/shared";
 import type { Db } from "./db";
-import { boards, categories, clues } from "./db/schema";
+import { boards, categories, clues, finals } from "./db/schema";
 import { PLACEHOLDER_BOARD } from "./board-fixture";
 
 /** URL-safe and short enough to live in a link. */
@@ -95,9 +96,22 @@ export function getBoard(db: Db, boardId: string): Board | null {
 
     const byCategory = Map.groupBy(clueRows, (clue) => clue.categoryId);
 
+    const final = db
+        .select()
+        .from(finals)
+        .where(eq(finals.boardId, boardId))
+        .get();
+
     return {
         id: row.id,
         title: row.title,
+        final: final
+            ? {
+                  category: final.category,
+                  question: final.question,
+                  answer: final.answer,
+              }
+            : null,
         categories: categoryRows.map((category) => ({
             id: category.id,
             title: category.title,
@@ -160,6 +174,20 @@ export function listBoardsByOwner(db: Db, ownerId: string): BoardSummary[] {
         categoryCount: counted.get(row.id)?.length ?? 0,
         updatedAt: row.updatedAt,
     }));
+}
+
+/** Writing a final clue is what gives a board its final round. */
+export function setFinal(db: Db, boardId: string, final: FinalClue): void {
+    db.insert(finals)
+        .values({ boardId, ...final })
+        .onConflictDoUpdate({ target: finals.boardId, set: final })
+        .run();
+    touch(db, boardId);
+}
+
+export function clearFinal(db: Db, boardId: string): void {
+    db.delete(finals).where(eq(finals.boardId, boardId)).run();
+    touch(db, boardId);
 }
 
 /** Categories and clues go with it, via ON DELETE CASCADE. */
@@ -509,7 +537,7 @@ export function reseedSampleBoard(db: Db): string {
     const now = Date.now();
 
     db.transaction((tx) => {
-        // Categories and clues go with it, via ON DELETE CASCADE.
+        // Categories, clues and the final go with it, via ON DELETE CASCADE.
         tx.delete(boards).where(eq(boards.id, DEMO_BOARD_ID)).run();
         tx.insert(boards)
             .values({
@@ -546,6 +574,15 @@ export function reseedSampleBoard(db: Db): string {
                     .run();
             });
         });
+
+        if (PLACEHOLDER_BOARD.final) {
+            tx.insert(finals)
+                .values({
+                    boardId: DEMO_BOARD_ID,
+                    ...PLACEHOLDER_BOARD.final,
+                })
+                .run();
+        }
     });
 
     return DEMO_BOARD_ID;

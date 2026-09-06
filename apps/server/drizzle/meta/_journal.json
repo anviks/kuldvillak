@@ -15,6 +15,13 @@
             "when": 1788702818820,
             "tag": "0001_wise_stick",
             "breakpoints": true
+        },
+        {
+            "idx": 2,
+            "version": "6",
+            "when": 1788704587712,
+            "tag": "0002_concerned_cable",
+            "breakpoints": true
         }
     ]
 }

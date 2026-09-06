@@ -98,3 +98,10 @@ export const StartTiebreakInput = z.object({
     answer: z.string().trim().min(1).max(MAX_CLUE_TEXT_LENGTH),
 });
 export type StartTiebreakInput = z.infer<typeof StartTiebreakInput>;
+
+export const UpdateFinalInput = z.object({
+    category: z.string().trim().max(MAX_CATEGORY_TITLE_LENGTH),
+    question: z.string().max(MAX_CLUE_TEXT_LENGTH),
+    answer: z.string().max(MAX_CLUE_TEXT_LENGTH),
+});
+export type UpdateFinalInput = z.infer<typeof UpdateFinalInput>;

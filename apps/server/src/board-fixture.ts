@@ -31,6 +31,13 @@ function category(
 export const PLACEHOLDER_BOARD: Board = {
     id: "sample",
     title: "Näidismäng",
+    // The ready-made board demonstrates the final round too, so the feature
+    // is reachable without authoring anything.
+    final: {
+        category: "Eesti loodus",
+        question: "Eesti riigilind",
+        answer: "Mis on suitsupääsuke?",
+    },
     categories: [
         category("geo", "Geograafia", [
             ["Eesti pealinn", "Mis on Tallinn?"],

@@ -5,6 +5,7 @@ import {
     UpdateBoardInput,
     UpdateCategoryInput,
     UpdateClueInput,
+    UpdateFinalInput,
 } from "@kuldvillak/shared";
 import type { Authenticator, Identity } from "../auth";
 import type { Db } from "../db";
@@ -304,6 +305,40 @@ export function registerBoardRoutes(
                     .code(400)
                     .send({ error: "Voort ei saa eemaldada" });
             }
+            return sendBoard(reply, boardId);
+        },
+    );
+
+    app.put<{ Params: { boardId: string } }>(
+        "/api/boards/:boardId/final",
+        async (request, reply) => {
+            const boardId = await requireOwner(
+                request,
+                reply,
+                request.params.boardId,
+            );
+            if (!boardId) return;
+
+            const parsed = UpdateFinalInput.safeParse(request.body);
+            if (!parsed.success) {
+                return reply.code(400).send({ error: "Vigane finaal" });
+            }
+            repo.setFinal(db, boardId, parsed.data);
+            return sendBoard(reply, boardId);
+        },
+    );
+
+    app.delete<{ Params: { boardId: string } }>(
+        "/api/boards/:boardId/final",
+        async (request, reply) => {
+            const boardId = await requireOwner(
+                request,
+                reply,
+                request.params.boardId,
+            );
+            if (!boardId) return;
+
+            repo.clearFinal(db, boardId);
             return sendBoard(reply, boardId);
         },
     );
