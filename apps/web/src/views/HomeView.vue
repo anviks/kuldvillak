@@ -15,6 +15,7 @@ const code = ref("");
 const busy = ref(false);
 const error = ref<string | null>(null);
 const boards = ref<BoardSummary[]>([]);
+const sample = ref<BoardSummary | null>(null);
 const email = ref<string | null>(null);
 const signedOut = ref(false);
 const loading = ref(true);
@@ -30,9 +31,14 @@ function handle(e: unknown, fallback: string) {
 async function load() {
     loading.value = true;
     try {
-        const [me, mine] = await Promise.all([api.fetchMe(), api.listBoards()]);
+        const [me, mine, ready] = await Promise.all([
+            api.fetchMe(),
+            api.listBoards(),
+            api.fetchSample(),
+        ]);
         email.value = me.email;
         boards.value = mine;
+        sample.value = ready;
         signedOut.value = false;
     } catch (e) {
         handle(e, "Tabelite laadimine ebaõnnestus");
@@ -201,6 +207,28 @@ function join() {
                     </button>
                 </li>
             </ul>
+
+            <!-- Always offered, so the app is playable before anyone has
+                 written a question. It belongs to nobody, so it appears in no
+                 list and has to be surfaced deliberately. -->
+            <div
+                v-if="sample"
+                class="flex items-center gap-2 rounded-xl border border-villak-gold/25 bg-villak-gold/5 px-4 py-3"
+            >
+                <div class="min-w-0 flex-1">
+                    <p class="truncate font-semibold">{{ sample.title }}</p>
+                    <p class="text-xs text-white/40">
+                        Valmis mäng — {{ sample.categoryCount }} kategooriat
+                    </p>
+                </div>
+                <button
+                    class="tap rounded-lg bg-villak-gold px-3 py-1.5 text-sm font-bold text-villak-ink disabled:opacity-40"
+                    :disabled="busy"
+                    @click="host(sample.id)"
+                >
+                    Alusta
+                </button>
+            </div>
 
             <p v-if="email" class="text-right text-xs text-white/30">
                 {{ email }}

@@ -70,8 +70,18 @@ people who cannot see them.
 -- nobody signs up to press a buzzer. Only `POST /api/boards`, the editor, and
 hosting need an identity.
 
-The seeded demo board is deliberately ownerless: any signed-in user may host it,
-nobody may edit it, and it appears in no one's board list.
+Every installation ships with one ready-made board of real questions, so the app
+is playable before anyone has written anything. It is deliberately ownerless:
+any signed-in user may host it, nobody may edit it, and it appears in no one's
+board list -- so the home screen surfaces it explicitly, via `/api/sample`.
+
+It is replaced from the fixture on **every start**, not merely created when
+missing, so improvements to it reach installs that already hold an older copy.
+Safe while games are running, because a room snapshots its board at creation.
+
+"Ownerless" is checked against that specific board id rather than treated as a
+general rule: a board orphaned by a bad migration must not silently become
+world-readable.
 
 Editing autosaves ~600ms after you stop typing. Saves are keyed per field, so
 touching two fields in quick succession saves both rather than the second
@@ -123,8 +133,10 @@ authenticator** that treats every request as the same signed-in user
 `NODE_ENV=production`: the server declines to start rather than silently
 unlocking itself, which is the only safe response to a missing configuration.
 
-`INITIAL_OWNER_EMAIL` is read once, during the migration off the old edit-token
-model, to hand pre-existing boards to their author. It does nothing afterwards.
+`INITIAL_OWNER_EMAIL` claims any ownerless board (except the sample) for that
+address on start. It is idempotent and repeatable on purpose: tying it to the
+one-time migration made it impossible to repair a database that had already been
+migrated without it.
 
 ## How the realtime layer works
 

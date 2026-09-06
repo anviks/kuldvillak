@@ -52,6 +52,9 @@ export const fetchMe = () => request<Me>("GET", "/api/me");
 
 export const listBoards = () => request<BoardSummary[]>("GET", "/api/boards");
 
+/** The ready-made board, which belongs to nobody and so is in no list. */
+export const fetchSample = () => request<BoardSummary>("GET", "/api/sample");
+
 export const createBoard = (title?: string) =>
     request<Board>("POST", "/api/boards", { body: { title } });
 
