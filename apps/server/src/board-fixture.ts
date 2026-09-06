@@ -3,9 +3,12 @@ import type { Board, Category } from "@kuldvillak/shared";
 const VALUES = [100, 200, 300, 400, 500];
 
 /**
- * Placeholder content for the walking skeleton. Boards become editable and
- * SQLite-backed in a later milestone; nothing else in the server should
- * assume this shape beyond the Board type.
+ * The ready-made board every installation ships with, so the app is playable
+ * before anyone has written a question.
+ *
+ * Clues are ordered easiest first: row order is value order, and categories are
+ * played top down, so a board whose difficulty does not climb makes for a flat
+ * game.
  */
 function category(
     id: string,
@@ -25,52 +28,67 @@ function category(
 }
 
 export const PLACEHOLDER_BOARD: Board = {
-    id: "placeholder",
+    id: "sample",
     title: "Näidismäng",
     categories: [
         category("geo", "Geograafia", [
-            ["Eesti pikim jõgi", "Mis on Pärnu jõgi?"],
+            ["Eesti pealinn", "Mis on Tallinn?"],
             ["Eesti suurim saar", "Mis on Saaremaa?"],
-            ["Eesti kõrgeim tipp", "Mis on Suur Munamägi?"],
-            ["Peipsi järve teine kaldariik", "Mis on Venemaa?"],
-            ["Eesti sügavaim järv", "Mis on Rõuge Suurjärv?"],
+            ["Eesti kõrgeim tipp, 318 meetrit", "Mis on Suur Munamägi?"],
+            ["Eesti pikim jõgi, 162 kilomeetrit", "Mis on Võhandu jõgi?"],
+            ["Eesti sügavaim järv, 38 meetrit", "Mis on Rõuge Suurjärv?"],
         ]),
         category("hist", "Ajalugu", [
-            ["Eesti Vabariigi väljakuulutamise aasta", "Mis on 1918?"],
-            ["Laulva revolutsiooni kümnend", "Mis on 1980ndad?"],
+            ["Eesti Vabariik kuulutati välja sellel aastal", "Mis on 1918?"],
             ["Taasiseseisvumise aasta", "Mis on 1991?"],
-            ["Eesti liitus Euroopa Liiduga sel aastal", "Mis on 2004?"],
+            [
+                "Sellel aastal liitus Eesti nii NATO kui Euroopa Liiduga",
+                "Mis on 2004?",
+            ],
             ["Tartu rahu sõlmimise aasta", "Mis on 1920?"],
+            [
+                "Esimene üldlaulupidu peeti 1869. aastal selles linnas",
+                "Mis on Tartu?",
+            ],
         ]),
         category("kultuur", "Kultuur", [
             ['"Kevade" autor', "Kes on Oskar Luts?"],
+            ["Laulupidude toimumispaik Tallinnas", "Mis on lauluväljak?"],
+            ['"Tõde ja õigus" autor', "Kes on Anton Hansen Tammsaare?"],
             [
-                'Eesti tuntuim helilooja, "Spiegel im Spiegel"',
+                "Helilooja, kelle tintinnabuli-stiil tegi ta maailmakuulsaks",
                 "Kes on Arvo Pärt?",
             ],
-            ["Üldlaulupeo toimumiskoht Tallinnas", "Mis on lauluväljak?"],
-            ['"Tõde ja õigus" autor', "Kes on A. H. Tammsaare?"],
-            [
-                "Eesti esimene Oscari nominatsioon animafilmis",
-                'Mis on "Vanamehe film"?',
-            ],
+            ['Romaani "Rehepapp" autor', "Kes on Andrus Kivirähk?"],
         ]),
         category("teadus", "Teadus", [
             ["Vee keemiline valem", "Mis on H2O?"],
-            ["Planeet Päikesele lähim", "Mis on Merkuur?"],
-            ["Inimese luude arv täiskasvanuna", "Mis on 206?"],
-            ["Element sümboliga Fe", "Mis on raud?"],
-            ["Valguse kiirus vaakumis, ümardatult", "Mis on 300 000 km/s?"],
+            ["Päikesele lähim planeet", "Mis on Merkuur?"],
+            ["Keemiline element sümboliga Fe", "Mis on raud?"],
+            ["Nii palju luid on täiskasvanud inimese kehas", "Mis on 206?"],
+            [
+                "Eestis sündinud loodusteadlane, keda peetakse embrüoloogia rajajaks",
+                "Kes on Karl Ernst von Baer?",
+            ],
         ]),
         category("sport", "Sport", [
-            ["Eesti populaarseim talispordiala", "Mis on suusatamine?"],
-            ["Kettaheite olümpiavõitja 2000 ja 2004", "Kes on Gerd Kanter?"],
             [
-                "Korvpallis on väljakul korraga nii mitu mängijat võistkonnast",
+                "Nii palju mängijaid on korvpallis korraga väljakul ühest võistkonnast",
                 "Mis on viis?",
             ],
-            ["Kristjan Palusalu spordiala", "Mis on maadlus?"],
-            ["Eesti maleajaloo suurim nimi", "Kes on Paul Keres?"],
+            [
+                "Kettaheitja, kes võitis 2008. aasta Pekingi olümpial kulla",
+                "Kes on Gerd Kanter?",
+            ],
+            ["Eesti kõigi aegade kuulsaim maletaja", "Kes on Paul Keres?"],
+            [
+                "Maadleja, kes võitis 1936. aasta Berliini olümpial kaks kuldmedalit",
+                "Kes on Kristjan Palusalu?",
+            ],
+            [
+                "Suusataja, kes võitis 2006. aasta Torino olümpial kaks kuldmedalit",
+                "Kes on Kristina Šmigun-Vähi?",
+            ],
         ]),
     ],
 };
