@@ -9,10 +9,13 @@ SQLite. A game runs across three surfaces: the host console, a shared screen, an
 a buzzer on each player's phone. Games survive a server restart.
 
 The rules in place are the buzzer loop and scoring, top-down category order,
-whose turn it is to pick, revealing an answer to the room, ending the game, and
-settling a shared top score. What is not built yet is listed under
-[Next milestones](#next-milestones) -- that list is the one place this README
-tracks progress, so nothing else here needs updating as it lands.
+whose turn it is to pick, revealing an answer to the room, a second round at
+doubled values, a final wagering round, clue and answer timers, ending the game,
+and settling a shared top score. The second round, the final round and the
+clock are each optional and each a property of the board. What is not built yet
+is listed under [Next milestones](#next-milestones) -- that list is the one
+place this README tracks progress, so nothing else here needs updating as it
+lands.
 
 ## Quick start
 
@@ -78,9 +81,11 @@ people who cannot see them.
 hosting need an identity.
 
 Every installation ships with one ready-made board of real questions, so the app
-is playable before anyone has written anything. It is deliberately ownerless:
-any signed-in user may host it, nobody may edit it, and it appears in no one's
-board list -- so the home screen surfaces it explicitly, via `/api/sample`.
+is playable before anyone has written anything. It covers all three stages --
+two rounds and a final clue -- so none of them needs a board authored before it
+can be tried. It is deliberately ownerless: any signed-in user may host it,
+nobody may edit it, and it appears in no one's board list -- so the home screen
+surfaces it explicitly, via `/api/sample`.
 
 It is replaced from the fixture on **every start**, not merely created when
 missing, so improvements to it reach installs that already hold an older copy.
@@ -361,9 +366,49 @@ Vite rejects requests with an unrecognised `Host` header, so `.ts.net` is listed
 - `tailscaled` runs under systemd (already enabled here), so it comes back on its own
   after a WSL restart. `tailscale serve` config also persists.
 
+## The clock
+
+A board either plays against a clock or does not, the same way it either has a
+second round or does not. Switching it off returns the game to a purely
+host-paced one, and nothing else changes.
+
+Three windows, all in seconds and all authored on the board:
+
+| Window       | Default | Starts when                |
+| ------------ | ------- | -------------------------- |
+| Buzz         | 5       | the host opens the buzzers |
+| Answer       | 5       | someone takes the lock     |
+| Final answer | 30      | the final clue appears     |
+
+**The buzzers do not open with the clue.** The host puts the clue up, reads it
+aloud, then presses _Nupud vabaks_. Starting the window at clue-open would
+charge the players for the time the host spends reading, and would punish a
+long clue more than a short one. This is what the light does on the show. On an
+untimed board there is no window to start, so the buzzers open with the clue
+exactly as they always did.
+
+**Running out of answer time counts as a wrong answer** -- the clue's value is
+lost and the player is locked out of it. If it did not, buzzing instantly and
+saying nothing would be the strongest move on the board. Running out of buzz
+time costs nobody anything: the buzzers simply close and the host is told
+nobody rang in, leaving them to reveal the answer, re-open the buzzers, or move
+on. After any wrong answer the remaining players get a fresh window without the
+host having to do anything, since the clue has already been read.
+
+**The server owns every clock.** Clients receive how much is left at the
+instant a snapshot was built, never a deadline to count towards, and every
+snapshot resets the local countdown. So a phone with a slow connection, a
+throttled tab or a badly set system clock loses some of the animation and none
+of its time. Nothing on screen decides when a window closes.
+
+**Phones send the final answer as it is typed**, not only when the button is
+pressed, because otherwise the clock would close the window on the server while
+a perfectly good answer sat unsent in an input.
+
+A restart brings a room back with the buzzers shut and no window running:
+everyone was disconnected while the process was down, so whatever was left of a
+five-second countdown is not time anybody actually had.
+
 ## Next milestones
 
-Rules still to come, each independently optional where noted:
-
-- Clue and answer timers
 - Optional RTT-compensated buzz timing for players on uneven connections
