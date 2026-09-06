@@ -1,0 +1,194 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { createDb, type Db } from "./db";
+import { sessions } from "./db/schema";
+import { sessionAuth } from "./auth";
+import { parseCookies, serializeCookie, clearCookie } from "./cookies";
+import {
+    consumeAuthFlow,
+    createAuthFlow,
+    createSession,
+    deleteSession,
+    deleteSessionsFor,
+    findSession,
+    SESSION_COOKIE,
+    sweepExpired,
+} from "./sessions";
+import { eq } from "drizzle-orm";
+
+let db: Db;
+let close: () => void;
+
+beforeEach(() => {
+    const made = createDb(":memory:");
+    db = made.db;
+    close = () => made.sqlite.close();
+    return () => close();
+});
+
+const ALICE = "alice@example.com";
+
+describe("sessions", () => {
+    it("hands out a token that resolves to the signed-in email", () => {
+        const token = createSession(db, ALICE);
+        expect(findSession(db, token)).toBe(ALICE);
+    });
+
+    it("gives every session a different token", () => {
+        const seen = new Set(
+            Array.from({ length: 20 }, () => createSession(db, ALICE)),
+        );
+        expect(seen.size).toBe(20);
+    });
+
+    it("never stores the token itself", () => {
+        const token = createSession(db, ALICE);
+        const rows = db.select().from(sessions).all();
+
+        // A copy of the database must not hand anyone a working session, so
+        // what is stored is a fingerprint the token cannot be recovered from.
+        expect(rows).toHaveLength(1);
+        expect(rows[0]!.id).not.toBe(token);
+        expect(JSON.stringify(rows)).not.toContain(token);
+    });
+
+    it("rejects a token it never issued", () => {
+        createSession(db, ALICE);
+        expect(findSession(db, "not-a-real-token")).toBeNull();
+    });
+
+    it("rejects an expired session and drops the row", () => {
+        const token = createSession(db, ALICE);
+        db.update(sessions)
+            .set({ expiresAt: Date.now() - 1 })
+            .where(eq(sessions.email, ALICE))
+            .run();
+
+        expect(findSession(db, token)).toBeNull();
+        // Dropped on sight, so a clock change cannot resurrect it.
+        expect(db.select().from(sessions).all()).toHaveLength(0);
+    });
+
+    it("forgets a session on sign-out", () => {
+        const token = createSession(db, ALICE);
+        deleteSession(db, token);
+        expect(findSession(db, token)).toBeNull();
+    });
+
+    it("signs out everywhere when asked", () => {
+        const phone = createSession(db, ALICE);
+        const laptop = createSession(db, ALICE);
+        const other = createSession(db, "bob@example.com");
+
+        deleteSessionsFor(db, ALICE);
+        expect(findSession(db, phone)).toBeNull();
+        expect(findSession(db, laptop)).toBeNull();
+        expect(findSession(db, other)).toBe("bob@example.com");
+    });
+
+    it("sweeps away what nobody will come back for", () => {
+        const live = createSession(db, ALICE);
+        const dead = createSession(db, "bob@example.com");
+        db.update(sessions)
+            .set({ expiresAt: Date.now() - 1 })
+            .where(eq(sessions.email, "bob@example.com"))
+            .run();
+
+        sweepExpired(db);
+        expect(db.select().from(sessions).all()).toHaveLength(1);
+        expect(findSession(db, live)).toBe(ALICE);
+        expect(findSession(db, dead)).toBeNull();
+    });
+});
+
+describe("a sign-in attempt", () => {
+    it("can be read back while it is in flight", () => {
+        const flow = createAuthFlow(db, "/boards/x/edit");
+        const found = consumeAuthFlow(db, flow.state);
+        expect(found).toMatchObject({
+            nonce: flow.nonce,
+            codeVerifier: flow.codeVerifier,
+            redirectTo: "/boards/x/edit",
+        });
+    });
+
+    it("works exactly once, so a callback cannot be replayed", () => {
+        const flow = createAuthFlow(db, "/");
+        expect(consumeAuthFlow(db, flow.state)).not.toBeNull();
+        expect(consumeAuthFlow(db, flow.state)).toBeNull();
+    });
+
+    it("is unknown if it was never started", () => {
+        expect(consumeAuthFlow(db, "made-up-state")).toBeNull();
+    });
+
+    it("gives each attempt its own nonce and verifier", () => {
+        const a = createAuthFlow(db, "/");
+        const b = createAuthFlow(db, "/");
+        expect(a.state).not.toBe(b.state);
+        expect(a.nonce).not.toBe(b.nonce);
+        expect(a.codeVerifier).not.toBe(b.codeVerifier);
+    });
+});
+
+describe("the cookie authenticator", () => {
+    it("resolves the session in the cookie header", async () => {
+        const token = createSession(db, ALICE);
+        const auth = sessionAuth(db);
+        const identity = await auth({
+            cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+        });
+        expect(identity).toEqual({ email: ALICE });
+    });
+
+    it("is nobody without a cookie, which is how players connect", async () => {
+        expect(await sessionAuth(db)({})).toBeNull();
+    });
+
+    it("is nobody when the cookie is not a session we issued", async () => {
+        const auth = sessionAuth(db);
+        expect(await auth({ cookie: `${SESSION_COOKIE}=forged` })).toBeNull();
+    });
+
+    it("ignores other cookies sharing the header", async () => {
+        const token = createSession(db, ALICE);
+        const auth = sessionAuth(db);
+        const identity = await auth({
+            cookie: `theme=dark; ${SESSION_COOKIE}=${token}; other=1`,
+        });
+        expect(identity).toEqual({ email: ALICE });
+    });
+});
+
+describe("cookie encoding", () => {
+    it("round-trips a value through a header", () => {
+        const header = serializeCookie("a", "b+c/d=");
+        const value = header.slice(0, header.indexOf(";"));
+        expect(parseCookies({ cookie: value })).toEqual({ a: "b+c/d=" });
+    });
+
+    it("keeps a session out of reach of scripts and cross-site posts", () => {
+        const header = serializeCookie("s", "t", { secure: true });
+        expect(header).toContain("HttpOnly");
+        expect(header).toContain("SameSite=Lax");
+        expect(header).toContain("Secure");
+        expect(header).toContain("Path=/");
+    });
+
+    it("leaves Secure off where there is no HTTPS to require", () => {
+        expect(serializeCookie("s", "t")).not.toContain("Secure");
+    });
+
+    it("expires a cookie by telling the browser to drop it", () => {
+        expect(clearCookie("s")).toContain("Max-Age=0");
+    });
+
+    it("survives a malformed header rather than throwing", () => {
+        expect(parseCookies({ cookie: "=nonsense; ok=1; broken" })).toEqual({
+            ok: "1",
+        });
+    });
+
+    it("has no cookies to report when the header is absent", () => {
+        expect(parseCookies({})).toEqual({});
+    });
+});

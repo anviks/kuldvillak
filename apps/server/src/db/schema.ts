@@ -79,6 +79,43 @@ export const rooms = sqliteTable("rooms", {
 });
 
 /**
+ * Signed-in authors. A row is a live browser session, not a user account --
+ * there are no accounts, because who may sign in is decided by the allowlist
+ * at the moment of login rather than by anything stored here.
+ *
+ * The id is a SHA-256 of the token the browser holds, never the token itself,
+ * so a copy of this database does not hand anyone a working session.
+ */
+export const sessions = sqliteTable(
+    "sessions",
+    {
+        id: text("id").primaryKey(),
+        email: text("email").notNull(),
+        createdAt: integer("created_at").notNull(),
+        expiresAt: integer("expires_at").notNull(),
+    },
+    (t) => [index("sessions_expires_idx").on(t.expiresAt)],
+);
+
+/**
+ * One in-flight sign-in. Holds the things that must survive the round trip to
+ * the identity provider and be checked when it sends the browser back: the
+ * nonce that ties the returned token to this attempt, and the PKCE verifier
+ * that proves the code is being redeemed by whoever asked for it.
+ *
+ * Rows are short-lived and deleted the moment they are used, so a callback
+ * cannot be replayed.
+ */
+export const authFlows = sqliteTable("auth_flows", {
+    state: text("state").primaryKey(),
+    nonce: text("nonce").notNull(),
+    codeVerifier: text("code_verifier").notNull(),
+    /** Where to send the browser once it works. */
+    redirectTo: text("redirect_to").notNull().default("/"),
+    expiresAt: integer("expires_at").notNull(),
+});
+
+/**
  * The final clue, at most one per board. A row here is what makes a board have
  * a final round at all -- absence is how the round stays optional.
  */
