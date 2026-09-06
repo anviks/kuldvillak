@@ -5,6 +5,8 @@
     "type": "module",
     "scripts": {
         "dev": "tsx watch src/index.ts",
+        "db:generate": "drizzle-kit generate",
+        "db:check": "drizzle-kit check",
         "start": "NODE_ENV=production tsx src/index.ts",
         "test": "vitest run"
     },

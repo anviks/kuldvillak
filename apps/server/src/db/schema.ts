@@ -5,17 +5,22 @@ import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
  * single clue without rewriting the document, and so clues stay queryable
  * across boards later.
  */
-export const boards = sqliteTable("boards", {
-    id: text("id").primaryKey(),
-    title: text("title").notNull(),
-    /**
-     * Verified email of the owner. Null means a public sample (the seeded demo
-     * board): any signed-in user may host it, nobody may edit it.
-     */
-    ownerId: text("owner_id"),
-    createdAt: integer("created_at").notNull(),
-    updatedAt: integer("updated_at").notNull(),
-});
+export const boards = sqliteTable(
+    "boards",
+    {
+        id: text("id").primaryKey(),
+        title: text("title").notNull(),
+        /**
+         * Verified email of the owner. Null means a public sample (the seeded
+         * demo board): any signed-in user may host it, nobody may edit it.
+         */
+        ownerId: text("owner_id"),
+        createdAt: integer("created_at").notNull(),
+        updatedAt: integer("updated_at").notNull(),
+    },
+    // Every board list is a lookup by owner.
+    (t) => [index("boards_owner_idx").on(t.ownerId)],
+);
 
 export const categories = sqliteTable(
     "categories",

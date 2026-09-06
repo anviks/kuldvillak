@@ -92,11 +92,36 @@ A room snapshots its board when it is created, so editing a board mid-game canno
 alter a game in progress. There is a test for exactly that.
 
 The database is a single SQLite file at `apps/server/data/kuldvillak.db`
-(`DATABASE_PATH` to override, `:memory:` in tests). Schema is applied with
-`CREATE TABLE IF NOT EXISTS` on startup, followed by a small migration step for
-columns added later. Note that WAL mode means the `.db` file alone is **not** the
-whole database -- copying it without the `-wal` sidecar silently gives you an
-empty or stale snapshot.
+(`DATABASE_PATH` to override, `:memory:` in tests). Note that WAL mode means the
+`.db` file alone is **not** the whole database -- copying it without the `-wal`
+sidecar silently gives you an empty or stale snapshot.
+
+### Migrations
+
+`src/db/schema.ts` is the source of truth. Change it, then:
+
+```bash
+pnpm --filter @kuldvillak/server db:generate   # diff schema.ts -> drizzle/NNNN_*.sql
+pnpm --filter @kuldvillak/server db:check      # collisions between branches
+```
+
+Migrations are applied on startup and recorded in `__drizzle_migrations`, so
+each runs exactly once, in order. **Review the generated SQL**: SQLite cannot
+alter a column in place, so anything beyond adding one becomes a table rebuild.
+
+This replaced a stateless approach that inspected the current shape on each boot
+and inferred what to do. It caused two incidents -- an index created before the
+column it indexed, and a data fix gated on the presence of an old column, which
+made it a one-shot that could never be re-run. Neither is expressible now: steps
+are ordered and recorded rather than deduced.
+
+`baselinePreMigrationDatabase` is a one-time adapter for databases created
+before this existed. Their schema was applied by hand, so migration 0000 would
+fail against them; it brings them to that exact shape and records 0000 as
+applied. Delete it once no untracked database remains.
+
+Claiming ownerless boards is deliberately **not** a migration: it is driven by
+configuration, and it is meant to be repeatable.
 
 ## Authentication
 
