@@ -3,6 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { io as connect } from "socket.io-client";
 import type { Board, Me } from "@kuldvillak/shared";
 import { buildServer, type BuiltServer } from "./index";
 import { safeRedirect } from "./routes/auth";
@@ -282,6 +283,68 @@ describe("signing in", () => {
             headers: { cookie: cookieHeader(session) },
         });
         expect(after.statusCode).toBe(401);
+    });
+});
+
+describe("a session on the socket", () => {
+    it("authorises hosting, which never goes through an HTTP route", async () => {
+        const { jar, state, nonce } = await beginLogin();
+        provider.claims = validClaims(nonce);
+        const session = cookiesFrom(
+            (await finishLogin({ jar, state })).headers["set-cookie"],
+        );
+
+        const created = await server.app.inject({
+            method: "POST",
+            url: "/api/boards",
+            headers: { cookie: cookieHeader(session) },
+            payload: {},
+        });
+        const boardId = created.json<Board>().id;
+
+        // Hosting is authorised on the Socket.IO handshake, so the cookie has
+        // to be read there as well -- that is the whole reason the
+        // authenticator takes raw headers rather than a Fastify request.
+        await server.app.listen({ port: 0, host: "127.0.0.1" });
+        const { port } = server.app.server.address() as AddressInfo;
+
+        const socket = connect(`http://127.0.0.1:${port}`, {
+            transports: ["websocket"],
+            forceNew: true,
+            extraHeaders: { cookie: cookieHeader(session) },
+        });
+        try {
+            const res = await new Promise<{ ok: boolean }>((resolve) => {
+                socket.on("connect", () =>
+                    socket.emit("createRoom", { boardId }, resolve),
+                );
+            });
+            expect(res.ok).toBe(true);
+        } finally {
+            socket.disconnect();
+        }
+    });
+
+    it("refuses hosting to a connection carrying no session", async () => {
+        await server.app.listen({ port: 0, host: "127.0.0.1" });
+        const { port } = server.app.server.address() as AddressInfo;
+
+        const socket = connect(`http://127.0.0.1:${port}`, {
+            transports: ["websocket"],
+            forceNew: true,
+        });
+        try {
+            const res = await new Promise<{ ok: boolean }>((resolve) => {
+                socket.on("connect", () =>
+                    socket.emit("createRoom", { boardId: "demo" }, resolve),
+                );
+            });
+            // Players connect exactly like this, so the connection itself must
+            // succeed; only hosting is refused.
+            expect(res.ok).toBe(false);
+        } finally {
+            socket.disconnect();
+        }
     });
 });
 
