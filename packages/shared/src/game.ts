@@ -35,6 +35,8 @@ export interface Clue {
 export interface Category {
     id: string;
     title: string;
+    /** Which round this belongs to: 0 is the first, 1 the second. */
+    round: number;
     clues: Clue[];
 }
 

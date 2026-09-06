@@ -8,12 +8,39 @@
  * joining a game is a room code and a name, and always will be.
  */
 import { z } from "zod";
-import type { Board } from "./game";
+import type { Board, Category } from "./game";
 
 /** New boards start at the classic shape; both dimensions stay editable. */
 export const DEFAULT_CATEGORY_COUNT = 5;
 export const DEFAULT_ROW_COUNT = 5;
 export const DEFAULT_ROW_VALUES = [100, 200, 300, 400, 500];
+
+/** A first round, and optionally a second. The format does not go further. */
+export const MAX_ROUNDS = 2;
+
+/**
+ * What a clue in a given row of a given round is worth.
+ *
+ * Round two doubles round one, which is the comeback the format is built
+ * around. Derived rather than authored, so the ladder cannot drift between
+ * rounds or between boards.
+ */
+export function valueForRow(position: number, round: number): number {
+    const base = DEFAULT_ROW_VALUES[position] ?? (position + 1) * 100;
+    return base * (round + 1);
+}
+
+/** The categories of one round, in column order. */
+export function categoriesInRound(board: Board, round: number): Category[] {
+    return board.categories.filter((c) => c.round === round);
+}
+
+/** How many rounds this board actually has content for. */
+export function roundCount(board: Board): number {
+    return board.categories.length
+        ? Math.max(...board.categories.map((c) => c.round)) + 1
+        : 1;
+}
 
 export const MAX_BOARD_TITLE_LENGTH = 80;
 export const MAX_CATEGORY_TITLE_LENGTH = 40;

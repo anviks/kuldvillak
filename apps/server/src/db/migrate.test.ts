@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -43,6 +43,17 @@ const indexNames = () =>
 const migrationCount = () =>
     raw<{ c: number }>("SELECT count(*) c FROM __drizzle_migrations")[0]!.c;
 
+/** Read from the journal so adding a migration does not break these tests. */
+const expectedMigrations = () =>
+    (
+        JSON.parse(
+            readFileSync(
+                new URL("../../drizzle/meta/_journal.json", import.meta.url),
+                "utf8",
+            ),
+        ) as { entries: unknown[] }
+    ).entries.length;
+
 /** Every table schema.ts declares, whatever it happens to be called. */
 const declaredTables = (): SQLiteTable[] =>
     (Object.values(schema) as unknown[]).filter((v): v is SQLiteTable =>
@@ -54,14 +65,14 @@ describe("migrating a database", () => {
         createDb(path).sqlite.close();
         expect(tables()).toContain("boards");
         expect(tables()).toContain("rooms");
-        expect(migrationCount()).toBe(1);
+        expect(migrationCount()).toBe(expectedMigrations());
     });
 
     it("does not re-run on subsequent opens", () => {
         createDb(path).sqlite.close();
         createDb(path).sqlite.close();
         createDb(path).sqlite.close();
-        expect(migrationCount()).toBe(1);
+        expect(migrationCount()).toBe(expectedMigrations());
     });
 
     it("enforces the foreign keys the cascades depend on", () => {

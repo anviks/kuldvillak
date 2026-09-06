@@ -18,6 +18,7 @@ function category(
     return {
         id,
         title,
+        round: 0,
         clues: rows.map(([question, answer], i) => ({
             id: `${id}-${i}`,
             value: VALUES[i] ?? (i + 1) * 100,

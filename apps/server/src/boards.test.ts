@@ -346,7 +346,7 @@ describe("board shape", () => {
         const board = await newBoard();
         const res = await server.app.inject({
             method: "POST",
-            url: `/api/boards/${board.id}/categories`,
+            url: `/api/boards/${board.id}/rounds/0/categories`,
             headers: as(ALICE),
         });
 
@@ -359,7 +359,7 @@ describe("board shape", () => {
         const board = await newBoard();
         const res = await server.app.inject({
             method: "POST",
-            url: `/api/boards/${board.id}/rows`,
+            url: `/api/boards/${board.id}/rounds/0/rows`,
             headers: as(ALICE),
         });
 
@@ -382,7 +382,7 @@ describe("board shape", () => {
 
         const res = await server.app.inject({
             method: "DELETE",
-            url: `/api/boards/${board.id}/rows/2`,
+            url: `/api/boards/${board.id}/rounds/0/rows/2`,
             headers: as(ALICE),
         });
 
@@ -393,8 +393,11 @@ describe("board shape", () => {
         expect(
             updated.categories[0]!.clues.map((c) => c.question),
         ).not.toContain("row-3");
+        // Values follow position rather than being carried along, so the
+        // ladder closes up too: a board reading 100/200/400/500 would look
+        // broken.
         expect(updated.categories[0]!.clues.map((c) => c.value)).toEqual([
-            100, 200, 400, 500,
+            100, 200, 300, 400,
         ]);
     });
 
@@ -416,5 +419,126 @@ describe("board shape", () => {
         const updated = res.json<Board>();
         expect(updated.categories).toHaveLength(4);
         expect(updated.categories.map((c) => c.title)).not.toContain("doomed");
+    });
+});
+
+describe("rounds", () => {
+    const addRound = (boardId: string) =>
+        server.app.inject({
+            method: "POST",
+            url: `/api/boards/${boardId}/rounds`,
+            headers: as(ALICE),
+        });
+
+    it("starts a board with one round", async () => {
+        const board = await newBoard();
+        expect(board.categories.every((c) => c.round === 0)).toBe(true);
+    });
+
+    it("adds a second round with doubled values", async () => {
+        const board = await newBoard();
+        const res = await addRound(board.id);
+        expect(res.statusCode).toBe(200);
+
+        const updated = res.json<Board>();
+        const second = updated.categories.filter((c) => c.round === 1);
+        expect(second).toHaveLength(5);
+        for (const category of second) {
+            expect(category.clues.map((c) => c.value)).toEqual([
+                200, 400, 600, 800, 1000,
+            ]);
+        }
+    });
+
+    it("leaves the first round untouched when a second is added", async () => {
+        const board = await newBoard();
+        const first = board.categories[0]!;
+        await server.app.inject({
+            method: "PATCH",
+            url: `/api/boards/${board.id}/categories/${first.id}`,
+            headers: as(ALICE),
+            payload: { title: "Geograafia" },
+        });
+
+        const updated = (await addRound(board.id)).json<Board>();
+        const firstRound = updated.categories.filter((c) => c.round === 0);
+        expect(firstRound[0]!.title).toBe("Geograafia");
+        expect(firstRound[0]!.clues.map((c) => c.value)).toEqual([
+            100, 200, 300, 400, 500,
+        ]);
+    });
+
+    it("mirrors the first round's shape rather than assuming 5x5", async () => {
+        const board = await newBoard();
+        await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}/categories/${board.categories[0]!.id}`,
+            headers: as(ALICE),
+        });
+        await server.app.inject({
+            method: "POST",
+            url: `/api/boards/${board.id}/rounds/0/rows`,
+            headers: as(ALICE),
+        });
+
+        const updated = (await addRound(board.id)).json<Board>();
+        const second = updated.categories.filter((c) => c.round === 1);
+        expect(second).toHaveLength(4);
+        expect(second[0]!.clues).toHaveLength(6);
+    });
+
+    it("refuses a third round", async () => {
+        const board = await newBoard();
+        await addRound(board.id);
+        expect((await addRound(board.id)).statusCode).toBe(400);
+    });
+
+    it("removes the second round without touching the first", async () => {
+        const board = await newBoard();
+        await addRound(board.id);
+
+        const res = await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}/rounds`,
+            headers: as(ALICE),
+        });
+        const updated = res.json<Board>();
+        expect(updated.categories.every((c) => c.round === 0)).toBe(true);
+        expect(updated.categories).toHaveLength(5);
+    });
+
+    it("will not remove the only round", async () => {
+        const board = await newBoard();
+        const res = await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}/rounds`,
+            headers: as(ALICE),
+        });
+        expect(res.statusCode).toBe(400);
+    });
+
+    it("keeps rounds independent when editing shape", async () => {
+        const board = await newBoard();
+        await addRound(board.id);
+
+        // Adding a column to round two must not widen round one.
+        const res = await server.app.inject({
+            method: "POST",
+            url: `/api/boards/${board.id}/rounds/1/categories`,
+            headers: as(ALICE),
+        });
+        const updated = res.json<Board>();
+        expect(updated.categories.filter((c) => c.round === 0)).toHaveLength(5);
+        expect(updated.categories.filter((c) => c.round === 1)).toHaveLength(6);
+    });
+
+    it("refuses round edits from someone who does not own the board", async () => {
+        const board = await newBoard();
+        const res = await server.app.inject({
+            method: "POST",
+            url: `/api/boards/${board.id}/rounds`,
+            headers: as(BOB),
+        });
+        expect(res.statusCode).toBe(404);
     });
 });

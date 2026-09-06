@@ -3,8 +3,10 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import {
     DEFAULT_CATEGORY_COUNT,
     DEFAULT_ROW_COUNT,
-    DEFAULT_ROW_VALUES,
     DEMO_BOARD_ID,
+    MAX_ROUNDS,
+    roundCount,
+    valueForRow,
     type Board,
     type BoardSummary,
 } from "@kuldvillak/shared";
@@ -15,11 +17,6 @@ import { PLACEHOLDER_BOARD } from "./board-fixture";
 /** URL-safe and short enough to live in a link. */
 function randomId(bytes = 12): string {
     return randomBytes(bytes).toString("base64url");
-}
-
-/** Row values follow the classic ladder, then keep climbing for extra rows. */
-function valueForRow(position: number): number {
-    return DEFAULT_ROW_VALUES[position] ?? (position + 1) * 100;
 }
 
 export function createBoard(
@@ -43,7 +40,13 @@ export function createBoard(
         for (let c = 0; c < DEFAULT_CATEGORY_COUNT; c++) {
             const categoryId = randomUUID();
             tx.insert(categories)
-                .values({ id: categoryId, boardId: id, title: "", position: c })
+                .values({
+                    id: categoryId,
+                    boardId: id,
+                    title: "",
+                    round: 0,
+                    position: c,
+                })
                 .run();
 
             for (let r = 0; r < DEFAULT_ROW_COUNT; r++) {
@@ -52,7 +55,7 @@ export function createBoard(
                         id: randomUUID(),
                         categoryId,
                         position: r,
-                        value: valueForRow(r),
+                        value: valueForRow(r, 0),
                     })
                     .run();
             }
@@ -73,7 +76,7 @@ export function getBoard(db: Db, boardId: string): Board | null {
         .select()
         .from(categories)
         .where(eq(categories.boardId, boardId))
-        .orderBy(categories.position)
+        .orderBy(categories.round, categories.position)
         .all();
 
     const clueRows = categoryRows.length
@@ -98,6 +101,7 @@ export function getBoard(db: Db, boardId: string): Board | null {
         categories: categoryRows.map((category) => ({
             id: category.id,
             title: category.title,
+            round: category.round,
             clues: (byCategory.get(category.id) ?? [])
                 .sort((a, b) => a.position - b.position)
                 .map((clue) => ({
@@ -177,14 +181,20 @@ export function updateBoardTitle(db: Db, boardId: string, title: string): void {
         .run();
 }
 
-/** Row positions currently in use on a board, ascending. */
-function rowPositions(db: Db, boardId: string): number[] {
-    const categoryIds = db
+function categoryIdsIn(db: Db, boardId: string, round: number): string[] {
+    return db
         .select({ id: categories.id })
         .from(categories)
-        .where(eq(categories.boardId, boardId))
+        .where(
+            and(eq(categories.boardId, boardId), eq(categories.round, round)),
+        )
         .all()
         .map((c) => c.id);
+}
+
+/** Row positions currently in use in one round, ascending. */
+function rowPositions(db: Db, boardId: string, round: number): number[] {
+    const categoryIds = categoryIdsIn(db, boardId, round);
     if (!categoryIds.length) return [];
 
     const positions = db
@@ -197,12 +207,17 @@ function rowPositions(db: Db, boardId: string): number[] {
     return [...new Set(positions)].sort((a, b) => a - b);
 }
 
-export function addCategory(db: Db, boardId: string): void {
+export function addCategory(db: Db, boardId: string, round: number): void {
     db.transaction((tx) => {
         const existing = tx
             .select({ position: categories.position })
             .from(categories)
-            .where(eq(categories.boardId, boardId))
+            .where(
+                and(
+                    eq(categories.boardId, boardId),
+                    eq(categories.round, round),
+                ),
+            )
             .all();
         const nextPosition = existing.length
             ? Math.max(...existing.map((c) => c.position)) + 1
@@ -214,12 +229,13 @@ export function addCategory(db: Db, boardId: string): void {
                 id: categoryId,
                 boardId,
                 title: "",
+                round,
                 position: nextPosition,
             })
             .run();
 
-        // A new column needs a cell for every row the board already has.
-        const rows = rowPositions(db, boardId);
+        // A new column needs a cell for every row this round already has.
+        const rows = rowPositions(db, boardId, round);
         const positions = rows.length
             ? rows
             : Array.from({ length: DEFAULT_ROW_COUNT }, (_, i) => i);
@@ -229,7 +245,7 @@ export function addCategory(db: Db, boardId: string): void {
                     id: randomUUID(),
                     categoryId,
                     position,
-                    value: valueForRow(position),
+                    value: valueForRow(position, round),
                 })
                 .run();
         }
@@ -262,8 +278,19 @@ export function deleteCategory(
 ): boolean {
     let deleted = false;
     db.transaction((tx) => {
-        const result = tx
-            .delete(categories)
+        const target = tx
+            .select({ round: categories.round })
+            .from(categories)
+            .where(
+                and(
+                    eq(categories.id, categoryId),
+                    eq(categories.boardId, boardId),
+                ),
+            )
+            .get();
+        if (!target) return;
+
+        tx.delete(categories)
             .where(
                 and(
                     eq(categories.id, categoryId),
@@ -271,14 +298,18 @@ export function deleteCategory(
                 ),
             )
             .run();
-        if (result.changes === 0) return;
         deleted = true;
 
-        // Close the gap so positions stay contiguous and ordering stays stable.
+        // Close the gap so positions stay contiguous within the round.
         const remaining = tx
             .select()
             .from(categories)
-            .where(eq(categories.boardId, boardId))
+            .where(
+                and(
+                    eq(categories.boardId, boardId),
+                    eq(categories.round, target.round),
+                ),
+            )
             .orderBy(categories.position)
             .all();
         remaining.forEach((category, index) => {
@@ -294,17 +325,12 @@ export function deleteCategory(
     return deleted;
 }
 
-export function addRow(db: Db, boardId: string): void {
+export function addRow(db: Db, boardId: string, round: number): void {
     db.transaction((tx) => {
-        const categoryIds = tx
-            .select({ id: categories.id })
-            .from(categories)
-            .where(eq(categories.boardId, boardId))
-            .all()
-            .map((c) => c.id);
+        const categoryIds = categoryIdsIn(db, boardId, round);
         if (!categoryIds.length) return;
 
-        const rows = rowPositions(db, boardId);
+        const rows = rowPositions(db, boardId, round);
         const nextPosition = rows.length ? Math.max(...rows) + 1 : 0;
 
         for (const categoryId of categoryIds) {
@@ -313,7 +339,7 @@ export function addRow(db: Db, boardId: string): void {
                     id: randomUUID(),
                     categoryId,
                     position: nextPosition,
-                    value: valueForRow(nextPosition),
+                    value: valueForRow(nextPosition, round),
                 })
                 .run();
         }
@@ -321,15 +347,15 @@ export function addRow(db: Db, boardId: string): void {
     touch(db, boardId);
 }
 
-export function deleteRow(db: Db, boardId: string, position: number): boolean {
+export function deleteRow(
+    db: Db,
+    boardId: string,
+    round: number,
+    position: number,
+): boolean {
     let deleted = false;
     db.transaction((tx) => {
-        const categoryIds = tx
-            .select({ id: categories.id })
-            .from(categories)
-            .where(eq(categories.boardId, boardId))
-            .all()
-            .map((c) => c.id);
+        const categoryIds = categoryIdsIn(db, boardId, round);
         if (!categoryIds.length) return;
 
         const result = tx
@@ -344,7 +370,8 @@ export function deleteRow(db: Db, boardId: string, position: number): boolean {
         if (result.changes === 0) return;
         deleted = true;
 
-        // Renumber the rows below the hole, per category.
+        // Renumber the rows below the hole, per category, and restore the
+        // ladder so values still match their new positions.
         for (const categoryId of categoryIds) {
             const remaining = tx
                 .select()
@@ -355,7 +382,10 @@ export function deleteRow(db: Db, boardId: string, position: number): boolean {
             remaining.forEach((clue, index) => {
                 if (clue.position !== index) {
                     tx.update(clues)
-                        .set({ position: index })
+                        .set({
+                            position: index,
+                            value: valueForRow(index, round),
+                        })
                         .where(eq(clues.id, clue.id))
                         .run();
                 }
@@ -364,6 +394,64 @@ export function deleteRow(db: Db, boardId: string, position: number): boolean {
     });
     if (deleted) touch(db, boardId);
     return deleted;
+}
+
+/**
+ * Adds the next round, mirroring the first round's shape. Values double,
+ * which is the comeback the format is built around.
+ */
+export function addRound(db: Db, boardId: string): number | null {
+    const board = getBoard(db, boardId);
+    if (!board) return null;
+
+    const round = roundCount(board);
+    if (round >= MAX_ROUNDS) return null;
+
+    const template = board.categories.filter((c) => c.round === 0);
+    const categoryCount = template.length || DEFAULT_CATEGORY_COUNT;
+    const rowCount = template[0]?.clues.length || DEFAULT_ROW_COUNT;
+
+    db.transaction((tx) => {
+        for (let c = 0; c < categoryCount; c++) {
+            const categoryId = randomUUID();
+            tx.insert(categories)
+                .values({
+                    id: categoryId,
+                    boardId,
+                    title: "",
+                    round,
+                    position: c,
+                })
+                .run();
+            for (let r = 0; r < rowCount; r++) {
+                tx.insert(clues)
+                    .values({
+                        id: randomUUID(),
+                        categoryId,
+                        position: r,
+                        value: valueForRow(r, round),
+                    })
+                    .run();
+            }
+        }
+    });
+    touch(db, boardId);
+    return round;
+}
+
+/** Only the last round can go, so the remaining rounds stay contiguous. */
+export function removeLastRound(db: Db, boardId: string): boolean {
+    const board = getBoard(db, boardId);
+    if (!board) return false;
+
+    const last = roundCount(board) - 1;
+    if (last < 1) return false; // the first round is not optional
+
+    db.delete(categories)
+        .where(and(eq(categories.boardId, boardId), eq(categories.round, last)))
+        .run();
+    touch(db, boardId);
+    return true;
 }
 
 export function updateClue(
@@ -440,6 +528,7 @@ export function reseedSampleBoard(db: Db): string {
                     id: categoryId,
                     boardId: DEMO_BOARD_ID,
                     title: category.title,
+                    round: 0,
                     position: c,
                 })
                 .run();

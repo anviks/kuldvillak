@@ -30,10 +30,16 @@ export const categories = sqliteTable(
             .notNull()
             .references(() => boards.id, { onDelete: "cascade" }),
         title: text("title").notNull().default(""),
-        /** Column order, left to right. */
+        /**
+         * Which round this category belongs to: 0 is the first, 1 the second.
+         * Positions and values are per round, so a board is a list of rounds
+         * flattened into one table.
+         */
+        round: integer("round").notNull().default(0),
+        /** Column order, left to right, within its round. */
         position: integer("position").notNull(),
     },
-    (t) => [index("categories_board_idx").on(t.boardId, t.position)],
+    (t) => [index("categories_board_idx").on(t.boardId, t.round, t.position)],
 );
 
 export const clues = sqliteTable(

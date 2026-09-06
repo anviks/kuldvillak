@@ -156,8 +156,8 @@ export function registerBoardRoutes(
         },
     );
 
-    app.post<{ Params: { boardId: string } }>(
-        "/api/boards/:boardId/categories",
+    app.post<{ Params: { boardId: string; round: string } }>(
+        "/api/boards/:boardId/rounds/:round/categories",
         async (request, reply) => {
             const boardId = await requireOwner(
                 request,
@@ -165,7 +165,12 @@ export function registerBoardRoutes(
                 request.params.boardId,
             );
             if (!boardId) return;
-            repo.addCategory(db, boardId);
+
+            const round = Number(request.params.round);
+            if (!Number.isInteger(round) || round < 0) {
+                return reply.code(400).send({ error: "Vigane voor" });
+            }
+            repo.addCategory(db, boardId, round);
             return sendBoard(reply, boardId);
         },
     );
@@ -219,8 +224,8 @@ export function registerBoardRoutes(
         },
     );
 
-    app.post<{ Params: { boardId: string } }>(
-        "/api/boards/:boardId/rows",
+    app.post<{ Params: { boardId: string; round: string } }>(
+        "/api/boards/:boardId/rounds/:round/rows",
         async (request, reply) => {
             const boardId = await requireOwner(
                 request,
@@ -228,13 +233,20 @@ export function registerBoardRoutes(
                 request.params.boardId,
             );
             if (!boardId) return;
-            repo.addRow(db, boardId);
+
+            const round = Number(request.params.round);
+            if (!Number.isInteger(round) || round < 0) {
+                return reply.code(400).send({ error: "Vigane voor" });
+            }
+            repo.addRow(db, boardId, round);
             return sendBoard(reply, boardId);
         },
     );
 
-    app.delete<{ Params: { boardId: string; position: string } }>(
-        "/api/boards/:boardId/rows/:position",
+    app.delete<{
+        Params: { boardId: string; round: string; position: string };
+    }>(
+        "/api/boards/:boardId/rounds/:round/rows/:position",
         async (request, reply) => {
             const boardId = await requireOwner(
                 request,
@@ -243,12 +255,54 @@ export function registerBoardRoutes(
             );
             if (!boardId) return;
 
+            const round = Number(request.params.round);
             const position = Number(request.params.position);
+            if (!Number.isInteger(round) || round < 0) {
+                return reply.code(400).send({ error: "Vigane voor" });
+            }
             if (!Number.isInteger(position) || position < 0) {
                 return reply.code(400).send({ error: "Vigane rida" });
             }
-            if (!repo.deleteRow(db, boardId, position)) {
+            if (!repo.deleteRow(db, boardId, round, position)) {
                 return reply.code(404).send({ error: "Rida ei leitud" });
+            }
+            return sendBoard(reply, boardId);
+        },
+    );
+
+    app.post<{ Params: { boardId: string } }>(
+        "/api/boards/:boardId/rounds",
+        async (request, reply) => {
+            const boardId = await requireOwner(
+                request,
+                reply,
+                request.params.boardId,
+            );
+            if (!boardId) return;
+
+            if (repo.addRound(db, boardId) === null) {
+                return reply.code(400).send({ error: "Rohkem voore ei saa" });
+            }
+            return sendBoard(reply, boardId);
+        },
+    );
+
+    app.delete<{ Params: { boardId: string } }>(
+        "/api/boards/:boardId/rounds",
+        async (request, reply) => {
+            const boardId = await requireOwner(
+                request,
+                reply,
+                request.params.boardId,
+            );
+            if (!boardId) return;
+
+            // Only the last round goes, so rounds stay contiguous and the
+            // first one is never removable.
+            if (!repo.removeLastRound(db, boardId)) {
+                return reply
+                    .code(400)
+                    .send({ error: "Voort ei saa eemaldada" });
             }
             return sendBoard(reply, boardId);
         },

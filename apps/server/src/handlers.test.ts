@@ -743,7 +743,7 @@ async function oneClueGame() {
     for (let i = 0; i < 4; i++) {
         await server.app.inject({
             method: "DELETE",
-            url: `/api/boards/${board.id}/rows/1`,
+            url: `/api/boards/${board.id}/rounds/0/rows/1`,
             headers: asUserHeaders(HOST_USER),
         });
     }
