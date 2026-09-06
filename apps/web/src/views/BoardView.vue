@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import QrcodeVue from "qrcode.vue";
 import { useGameStore } from "../stores/game";
 import { socket, watchRoom } from "../socket";
+import { invertOnto } from "../composables/flip";
 
 /** The shared screen: read-only, never sends anything but `watchRoom`. */
 const props = defineProps<{ code: string }>();
@@ -10,6 +11,83 @@ const game = useGameStore();
 
 const joinUrl = computed(() => `${location.origin}/play/${props.code}`);
 const columns = computed(() => game.state?.categories.length ?? 0);
+const boardRef = ref<HTMLElement | null>(null);
+
+/**
+ * The clue that the overlay belongs to. Needed on the way out as well, by
+ * which point the state has already cleared it.
+ */
+let lastClueId: string | null = null;
+watch(
+    () => game.state?.activeClue?.id ?? null,
+    (id) => {
+        if (id) lastClueId = id;
+    },
+);
+
+const prefersReducedMotion = () =>
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+function tileRect(clueId: string | null): DOMRect | null {
+    if (!clueId || !boardRef.value) return null;
+    const tile = boardRef.value.querySelector(
+        `[data-clue-id="${CSS.escape(clueId)}"]`,
+    );
+    return tile ? tile.getBoundingClientRect() : null;
+}
+
+/**
+ * FLIP. The panel is laid out at its final size, then inverted back onto the
+ * tile it came from and released, so the card appears to open rather than the
+ * screen cutting to a different picture.
+ *
+ * Only the plain background is transformed. Scaling text distorts it, so the
+ * content fades in over the top once the panel is most of the way there.
+ */
+function flip(el: Element, done: () => void, closing: boolean) {
+    const panel = el.querySelector<HTMLElement>("[data-panel]");
+    const content = el.querySelector<HTMLElement>("[data-content]");
+    const from = tileRect(lastClueId);
+
+    // No tile to grow from (or the viewer asked for less motion): just appear.
+    if (!panel || !from || prefersReducedMotion()) return done();
+
+    const to = panel.getBoundingClientRect();
+    const onTile: Keyframe = {
+        transform: invertOnto(from, to),
+        borderRadius: "0.5rem",
+    };
+    const fullSize: Keyframe = { transform: "none", borderRadius: "1.5rem" };
+
+    const panelAnim = panel.animate(
+        closing ? [fullSize, onTile] : [onTile, fullSize],
+        {
+            duration: closing ? 300 : 420,
+            easing: closing
+                ? "cubic-bezier(0.4, 0, 1, 1)"
+                : "cubic-bezier(0.22, 1, 0.36, 1)",
+            fill: "both",
+        },
+    );
+
+    content?.animate(
+        closing
+            ? [{ opacity: 1 }, { opacity: 0 }]
+            : [{ opacity: 0 }, { opacity: 1 }],
+        {
+            duration: closing ? 140 : 260,
+            delay: closing ? 0 : 200,
+            easing: "ease-out",
+            fill: "both",
+        },
+    );
+
+    panelAnim.onfinish = () => done();
+    panelAnim.oncancel = () => done();
+}
+
+const onEnter = (el: Element, done: () => void) => flip(el, done, false);
+const onLeave = (el: Element, done: () => void) => flip(el, done, true);
 
 const onConnect = () => watchRoom(props.code);
 onMounted(() => socket.on("connect", onConnect));
@@ -34,7 +112,7 @@ watch(
         <template v-else>
             <!-- Waiting room: the code and QR need to be readable from across a room. -->
             <section v-if="game.phase === 'lobby'" class="m-auto text-center">
-                <p class="text-xl uppercase tracking-widest text-white/50">
+                <p class="text-xl tracking-widest text-white/50 uppercase">
                     Liitu koodiga
                 </p>
                 <p
@@ -56,34 +134,12 @@ watch(
                 </ul>
             </section>
 
-            <!-- Clue on screen -->
-            <section
-                v-else-if="game.state.activeClue"
-                class="flex flex-1 flex-col items-center justify-center text-center"
-            >
-                <p class="text-2xl uppercase tracking-widest text-white/40">
-                    {{ game.state.activeClue.categoryTitle }} —
-                    {{ game.state.activeClue.value }}
-                </p>
-                <p class="mt-10 max-w-5xl text-6xl leading-tight font-bold">
-                    {{ game.state.activeClue.question }}
-                </p>
-                <p
-                    v-if="game.state.activeClue.answer"
-                    class="mt-10 max-w-5xl border-t border-white/15 pt-8 text-5xl leading-tight font-bold text-villak-gold"
-                >
-                    {{ game.state.activeClue.answer }}
-                </p>
-                <p
-                    v-if="game.lockedPlayer"
-                    class="mt-14 rounded-2xl bg-villak-gold px-12 py-6 text-5xl font-black text-villak-ink"
-                >
-                    {{ game.lockedPlayer.name }}
-                </p>
-            </section>
-
-            <!-- Board -->
-            <section v-else class="flex flex-1 flex-col">
+            <!--
+                The board stays mounted while a clue is open: the overlay grows
+                out of one of its tiles, so the tile has to still be there to
+                measure.
+            -->
+            <section v-else class="relative flex flex-1 flex-col">
                 <p
                     v-if="game.controlPlayer"
                     class="mb-4 text-center text-3xl font-bold"
@@ -93,7 +149,9 @@ watch(
                     }}</span>
                     valib
                 </p>
+
                 <div
+                    ref="boardRef"
                     class="grid flex-1 gap-2"
                     :style="{
                         gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
@@ -114,7 +172,8 @@ watch(
                         <div
                             v-for="category in game.state.categories"
                             :key="category.id + row"
-                            class="flex items-center justify-center rounded-lg text-5xl font-black"
+                            :data-clue-id="category.clues[row - 1]?.id"
+                            class="flex items-center justify-center rounded-lg text-5xl font-black transition-colors duration-300"
                             :class="
                                 category.clues[row - 1]?.used
                                     ? 'bg-white/5'
@@ -129,9 +188,50 @@ watch(
                         </div>
                     </template>
                 </div>
+
+                <Transition :css="false" @enter="onEnter" @leave="onLeave">
+                    <div
+                        v-if="game.state.activeClue"
+                        class="absolute inset-0 z-10"
+                    >
+                        <div
+                            data-panel
+                            class="absolute inset-0 rounded-3xl bg-villak-tile shadow-2xl"
+                        ></div>
+                        <div
+                            data-content
+                            class="relative flex h-full flex-col items-center justify-center p-10 text-center"
+                        >
+                            <p
+                                class="text-2xl tracking-widest text-white/50 uppercase"
+                            >
+                                {{ game.state.activeClue.categoryTitle }} —
+                                {{ game.state.activeClue.value }}
+                            </p>
+                            <p
+                                class="mt-10 max-w-5xl text-6xl leading-tight font-bold"
+                            >
+                                {{ game.state.activeClue.question }}
+                            </p>
+                            <p
+                                v-if="game.state.activeClue.answer"
+                                class="mt-10 max-w-5xl border-t border-white/20 pt-8 text-5xl leading-tight font-bold text-villak-gold"
+                            >
+                                {{ game.state.activeClue.answer }}
+                            </p>
+                            <p
+                                v-if="game.lockedPlayer"
+                                class="mt-14 rounded-2xl bg-villak-gold px-12 py-6 text-5xl font-black text-villak-ink"
+                            >
+                                {{ game.lockedPlayer.name }}
+                            </p>
+                        </div>
+                    </div>
+                </Transition>
             </section>
 
-            <!-- Scores -->
+            <!-- Scores stay visible through a clue: the overlay covers only
+                 the board area, not the whole screen. -->
             <footer
                 v-if="game.phase !== 'lobby'"
                 class="mt-6 flex justify-center gap-6"
