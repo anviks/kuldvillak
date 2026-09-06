@@ -85,14 +85,23 @@ export const updateClue = (
         body: patch,
     });
 
-export const addCategory = (boardId: string) =>
-    request<Board>("POST", `/api/boards/${boardId}/categories`);
+export const addCategory = (boardId: string, round: number) =>
+    request<Board>("POST", `/api/boards/${boardId}/rounds/${round}/categories`);
 
 export const deleteCategory = (boardId: string, categoryId: string) =>
     request<Board>("DELETE", `/api/boards/${boardId}/categories/${categoryId}`);
 
-export const addRow = (boardId: string) =>
-    request<Board>("POST", `/api/boards/${boardId}/rows`);
+export const addRow = (boardId: string, round: number) =>
+    request<Board>("POST", `/api/boards/${boardId}/rounds/${round}/rows`);
 
-export const deleteRow = (boardId: string, position: number) =>
-    request<Board>("DELETE", `/api/boards/${boardId}/rows/${position}`);
+export const deleteRow = (boardId: string, round: number, position: number) =>
+    request<Board>(
+        "DELETE",
+        `/api/boards/${boardId}/rounds/${round}/rows/${position}`,
+    );
+
+export const addRound = (boardId: string) =>
+    request<Board>("POST", `/api/boards/${boardId}/rounds`);
+
+export const removeLastRound = (boardId: string) =>
+    request<Board>("DELETE", `/api/boards/${boardId}/rounds`);

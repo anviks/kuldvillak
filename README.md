@@ -196,6 +196,13 @@ migrated without it.
   abandons whatever was on screen -- people are leaving, not waiting for a
   ruling. Winners are everyone on the highest score, so a tie is reported
   rather than broken.
+- **A board may have a second round, and need not.** Categories carry a round,
+  so a board is a list of rounds flattened into one table; positions, values
+  and shape are all per round. Round two doubles round one, derived from
+  position and round rather than authored, so the ladder cannot drift. Play
+  pauses at a round break rather than rolling straight on, and the trailing
+  player picks first in the new round -- which is what the doubled values are
+  for. A single-round board behaves exactly as it always did.
 - **Categories are played from the top down.** Only the topmost unplayed clue
   in a category can be opened, and the server rejects anything else rather than
   relying on the tiles being disabled. This is the one rule that _is_ enforced
@@ -346,7 +353,6 @@ Vite rejects requests with an unrecognised `Host` header, so `.ts.net` is listed
 
 Rules still to come, each independently optional where noted:
 
-- A second round with doubled values (optional per board)
 - A final wagering round (optional per board)
 - Clue and answer timers
 - Optional RTT-compensated buzz timing for players on uneven connections

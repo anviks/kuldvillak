@@ -2,7 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useEventListener } from "@vueuse/core";
 import { useRouter } from "vue-router";
-import { DEMO_BOARD_ID, type Board, type Clue } from "@kuldvillak/shared";
+import {
+    categoriesInRound,
+    DEMO_BOARD_ID,
+    MAX_ROUNDS,
+    roundCount,
+    type Board,
+    type Clue,
+} from "@kuldvillak/shared";
 import * as api from "../api";
 import { useAutosave } from "../composables/useAutosave";
 import { createRoom } from "../socket";
@@ -24,19 +31,31 @@ const {
 /** Load and host failures; save failures live on the autosave state. */
 const problem = ref<string | null>(null);
 const selected = ref<{ category: number; row: number } | null>(null);
+/** Which round is being edited; the board holds one or two. */
+const round = ref(0);
+
+const rounds = computed(() => (board.value ? roundCount(board.value) : 1));
+/** Only the round on screen, so every index below is round-local. */
+const shown = computed(() =>
+    board.value ? categoriesInRound(board.value, round.value) : [],
+);
+
+/** Editing a round that has just been deleted would index into nothing. */
+function clampRound() {
+    if (round.value >= rounds.value) round.value = rounds.value - 1;
+    selected.value = null;
+}
 
 /**
  * The seeded sample is ownerless: anyone signed in can open it, nobody can
  * edit it. Saying so up front beats letting every autosave fail with a 404.
  */
 const canEdit = computed(() => props.id !== DEMO_BOARD_ID);
-const rowCount = computed(() => board.value?.categories[0]?.clues.length ?? 0);
+const rowCount = computed(() => shown.value[0]?.clues.length ?? 0);
 const selectedClue = computed<Clue | null>(() => {
     if (!board.value || !selected.value) return null;
     return (
-        board.value.categories[selected.value.category]?.clues[
-            selected.value.row
-        ] ?? null
+        shown.value[selected.value.category]?.clues[selected.value.row] ?? null
     );
 });
 
@@ -83,7 +102,7 @@ function onTitleInput(value: string) {
 
 function onCategoryInput(categoryId: string, value: string, index: number) {
     if (!board.value || !canEdit.value) return;
-    board.value.categories[index]!.title = value;
+    shown.value[index]!.title = value;
     queue(`category:${categoryId}`, () =>
         api.renameCategory(props.id, categoryId, value),
     );
@@ -182,16 +201,63 @@ async function host() {
                 endale uus tabel, et küsimusi kirjutada.
             </p>
 
+            <!-- Rounds. The second is optional, so a board can be a single
+                 round and play exactly as it always did. -->
+            <div class="mb-4 flex flex-wrap items-center gap-2">
+                <button
+                    v-for="r in rounds"
+                    :key="r"
+                    class="tap rounded-lg px-4 py-2 text-sm font-bold transition"
+                    :class="
+                        round === r - 1
+                            ? 'bg-villak-gold text-villak-ink'
+                            : 'bg-white/5 text-white/60 hover:bg-white/10'
+                    "
+                    @click="
+                        round = r - 1;
+                        selected = null;
+                    "
+                >
+                    {{ r }}. voor
+                </button>
+
+                <button
+                    v-if="canEdit && rounds < MAX_ROUNDS"
+                    class="tap rounded-lg border border-white/15 px-4 py-2 text-sm text-white/60 hover:bg-white/5"
+                    @click="structural(() => api.addRound(id))"
+                >
+                    + {{ rounds + 1 }}. voor
+                </button>
+                <button
+                    v-else-if="canEdit && rounds > 1"
+                    class="tap rounded-lg border border-white/15 px-4 py-2 text-sm text-white/40 hover:text-red-400"
+                    @click="
+                        structural(() => api.removeLastRound(id)).then(
+                            clampRound,
+                        )
+                    "
+                >
+                    Eemalda {{ rounds }}. voor
+                </button>
+
+                <span
+                    v-if="round > 0"
+                    class="ml-auto text-xs tracking-widest text-white/30 uppercase"
+                >
+                    Väärtused on kahekordsed
+                </span>
+            </div>
+
             <!-- Grid: a narrow gutter for row controls, then one column per category. -->
             <div
                 class="grid gap-2 overflow-x-auto"
                 :style="{
-                    gridTemplateColumns: `2rem repeat(${board.categories.length}, minmax(9rem, 1fr))`,
+                    gridTemplateColumns: `2rem repeat(${shown.length}, minmax(9rem, 1fr))`,
                 }"
             >
                 <div></div>
                 <div
-                    v-for="(category, ci) in board.categories"
+                    v-for="(category, ci) in shown"
                     :key="category.id"
                     class="flex items-center gap-1"
                 >
@@ -210,7 +276,7 @@ async function host() {
                         "
                     />
                     <button
-                        v-if="canEdit && board.categories.length > 1"
+                        v-if="canEdit && shown.length > 1"
                         title="Kustuta kategooria"
                         class="tap rounded px-1 text-white/30 hover:text-red-400"
                         @click="
@@ -228,14 +294,16 @@ async function host() {
                         v-if="canEdit && rowCount > 1"
                         title="Kustuta rida"
                         class="tap rounded text-white/25 hover:text-red-400"
-                        @click="structural(() => api.deleteRow(id, row - 1))"
+                        @click="
+                            structural(() => api.deleteRow(id, round, row - 1))
+                        "
                     >
                         ×
                     </button>
                     <div v-else></div>
 
                     <button
-                        v-for="(category, ci) in board.categories"
+                        v-for="(category, ci) in shown"
                         :key="category.id + row"
                         class="tap aspect-[3/2] rounded-lg p-2 text-left transition"
                         :class="
@@ -266,13 +334,13 @@ async function host() {
             <div v-if="canEdit" class="mt-3 flex gap-3">
                 <button
                     class="tap rounded-lg border border-white/15 px-4 py-2 text-sm text-white/70 hover:bg-white/5"
-                    @click="structural(() => api.addCategory(id))"
+                    @click="structural(() => api.addCategory(id, round))"
                 >
                     + Kategooria
                 </button>
                 <button
                     class="tap rounded-lg border border-white/15 px-4 py-2 text-sm text-white/70 hover:bg-white/5"
-                    @click="structural(() => api.addRow(id))"
+                    @click="structural(() => api.addRow(id, round))"
                 >
                     + Rida
                 </button>
