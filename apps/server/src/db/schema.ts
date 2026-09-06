@@ -8,8 +8,11 @@ import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 export const boards = sqliteTable("boards", {
     id: text("id").primaryKey(),
     title: text("title").notNull(),
-    /** Secret granting write access. The board id alone grants read access. */
-    editToken: text("edit_token").notNull(),
+    /**
+     * Verified email of the owner. Null means a public sample (the seeded demo
+     * board): any signed-in user may host it, nobody may edit it.
+     */
+    ownerId: text("owner_id"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
 });

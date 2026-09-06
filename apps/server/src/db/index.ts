@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
+import type { Database as DatabaseType } from "better-sqlite3";
+import { DEMO_BOARD_ID } from "@kuldvillak/shared";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import * as schema from "./schema";
 
@@ -14,7 +16,7 @@ const DDL = `
 CREATE TABLE IF NOT EXISTS boards (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
-    edit_token TEXT NOT NULL,
+    owner_id TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -36,6 +38,46 @@ CREATE TABLE IF NOT EXISTS clues (
 CREATE INDEX IF NOT EXISTS clues_category_idx ON clues (category_id, position);
 `;
 
+/**
+ * Brings an existing database up to the current shape. CREATE TABLE IF NOT
+ * EXISTS does nothing to a table that already exists, so a column added after
+ * the fact needs handling explicitly.
+ *
+ * Boards authored before ownership existed are handed to INITIAL_OWNER_EMAIL
+ * if it is set; otherwise they are left ownerless, which makes them public
+ * samples rather than orphans -- hostable by anyone signed in, editable by
+ * nobody. No board is ever deleted by a migration.
+ */
+function migrate(sqlite: DatabaseType): void {
+    const columns = sqlite.prepare("PRAGMA table_info(boards)").all() as {
+        name: string;
+    }[];
+    const names = new Set(columns.map((c) => c.name));
+
+    if (!names.has("owner_id")) {
+        sqlite.exec("ALTER TABLE boards ADD COLUMN owner_id TEXT");
+    }
+
+    if (names.has("edit_token")) {
+        const initialOwner = process.env.INITIAL_OWNER_EMAIL;
+        if (initialOwner) {
+            sqlite
+                .prepare(
+                    "UPDATE boards SET owner_id = ? WHERE owner_id IS NULL AND id != ?",
+                )
+                .run(initialOwner, DEMO_BOARD_ID);
+        }
+        // Unlisted edit links are gone; ownership replaced them entirely.
+        sqlite.exec("ALTER TABLE boards DROP COLUMN edit_token");
+    }
+
+    // Indexed here rather than in the DDL: on an existing database the column
+    // only exists once the ALTER above has run.
+    sqlite.exec(
+        "CREATE INDEX IF NOT EXISTS boards_owner_idx ON boards (owner_id)",
+    );
+}
+
 export function createDb(path: string) {
     if (path !== ":memory:") {
         const dir = dirname(path);
@@ -49,6 +91,7 @@ export function createDb(path: string) {
     // WAL survives an unclean shutdown far better and allows concurrent reads.
     if (path !== ":memory:") sqlite.pragma("journal_mode = WAL");
     sqlite.exec(DDL);
+    migrate(sqlite);
 
     return { db: drizzle(sqlite, { schema }), sqlite };
 }

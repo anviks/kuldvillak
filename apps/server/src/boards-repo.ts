@@ -1,17 +1,18 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import {
     DEFAULT_CATEGORY_COUNT,
     DEFAULT_ROW_COUNT,
     DEFAULT_ROW_VALUES,
     DEMO_BOARD_ID,
     type Board,
+    type BoardSummary,
 } from "@kuldvillak/shared";
 import type { Db } from "./db";
 import { boards, categories, clues } from "./db/schema";
 import { PLACEHOLDER_BOARD } from "./board-fixture";
 
-/** URL-safe and unguessable. Board ids are the only thing gating read access. */
+/** URL-safe and short enough to live in a link. */
 function randomId(bytes = 12): string {
     return randomBytes(bytes).toString("base64url");
 }
@@ -23,10 +24,9 @@ function valueForRow(position: number): number {
 
 export function createBoard(
     db: Db,
-    opts: { title?: string; id?: string; editToken?: string } = {},
-): { board: Board; editToken: string } {
+    opts: { ownerId: string; title?: string; id?: string },
+): Board {
     const id = opts.id ?? randomId();
-    const editToken = opts.editToken ?? randomId(24);
     const now = Date.now();
 
     db.transaction((tx) => {
@@ -34,7 +34,7 @@ export function createBoard(
             .values({
                 id,
                 title: opts.title ?? "Uus tabel",
-                editToken,
+                ownerId: opts.ownerId,
                 createdAt: now,
                 updatedAt: now,
             })
@@ -61,7 +61,7 @@ export function createBoard(
 
     const board = getBoard(db, id);
     if (!board) throw new Error("board vanished immediately after creation");
-    return { board, editToken };
+    return board;
 }
 
 /** Assembles the nested Board shape with two queries rather than N+1. */
@@ -110,13 +110,57 @@ export function getBoard(db: Db, boardId: string): Board | null {
     };
 }
 
-export function getEditToken(db: Db, boardId: string): string | null {
+/**
+ * Owner of a board, distinguishing "no such board" (null) from "a board nobody
+ * owns" ({ ownerId: null }) -- the latter is the seeded public sample, which
+ * anyone signed in may host but nobody may edit.
+ */
+export function getBoardOwner(
+    db: Db,
+    boardId: string,
+): { ownerId: string | null } | null {
     const row = db
-        .select({ editToken: boards.editToken })
+        .select({ ownerId: boards.ownerId })
         .from(boards)
         .where(eq(boards.id, boardId))
         .get();
-    return row?.editToken ?? null;
+    return row ? { ownerId: row.ownerId } : null;
+}
+
+export function listBoardsByOwner(db: Db, ownerId: string): BoardSummary[] {
+    const rows = db
+        .select()
+        .from(boards)
+        .where(eq(boards.ownerId, ownerId))
+        .orderBy(desc(boards.updatedAt))
+        .all();
+    if (!rows.length) return [];
+
+    const counted = Map.groupBy(
+        db
+            .select({ boardId: categories.boardId })
+            .from(categories)
+            .where(
+                inArray(
+                    categories.boardId,
+                    rows.map((r) => r.id),
+                ),
+            )
+            .all(),
+        (row) => row.boardId,
+    );
+
+    return rows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        categoryCount: counted.get(row.id)?.length ?? 0,
+        updatedAt: row.updatedAt,
+    }));
+}
+
+/** Categories and clues go with it, via ON DELETE CASCADE. */
+export function deleteBoard(db: Db, boardId: string): boolean {
+    return db.delete(boards).where(eq(boards.id, boardId)).run().changes > 0;
 }
 
 function touch(db: Db, boardId: string): void {
@@ -361,7 +405,8 @@ export function ensureDemoBoard(db: Db): string {
             .values({
                 id: DEMO_BOARD_ID,
                 title: PLACEHOLDER_BOARD.title,
-                editToken: randomId(24),
+                // Ownerless on purpose: a public sample anyone can host.
+                ownerId: null,
                 createdAt: now,
                 updatedAt: now,
             })
