@@ -82,6 +82,8 @@ export interface ClientToServerEvents {
     closeClue: (cb: (res: ActionResult) => void) => void;
     award: (input: AwardInput, cb: (res: ActionResult) => void) => void;
     resetBuzzer: (cb: (res: ActionResult) => void) => void;
+    /** Moves into the next round once the current one is played out. */
+    advanceRound: (cb: (res: ActionResult) => void) => void;
     /** Stops the game early; it otherwise ends when the last clue is judged. */
     endGame: (cb: (res: ActionResult) => void) => void;
     /** Settles a shared top score with one extra clue, typed by the host. */

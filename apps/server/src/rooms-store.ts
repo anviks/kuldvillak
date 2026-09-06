@@ -18,6 +18,7 @@ interface PersistedRoom {
     lockedBy: string | null;
     lockedOut: string[];
     control: string | null;
+    round: number;
     answerRevealed: boolean;
     tiebreak: Room["tiebreak"];
     tiebreakWinner: string | null;
@@ -36,6 +37,7 @@ function serialize(room: Room): PersistedRoom {
         lockedBy: room.lockedBy,
         lockedOut: [...room.lockedOut],
         control: room.control,
+        round: room.round,
         answerRevealed: room.answerRevealed,
         tiebreak: room.tiebreak,
         tiebreakWinner: room.tiebreakWinner,
@@ -71,6 +73,8 @@ function deserialize(saved: PersistedRoom): Room {
         lockedBy: null,
         lockedOut: new Set(saved.lockedOut),
         control: saved.control,
+        // Rows written before rounds existed were all first round.
+        round: saved.round ?? 0,
         answerRevealed: saved.answerRevealed,
         // Older rows predate the tiebreaker; absent means there wasn't one.
         tiebreak: saved.tiebreak ?? null,

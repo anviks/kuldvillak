@@ -17,7 +17,8 @@
  * Buzzes are only ever accepted in `clueOpen`, and the move to `locked` is the
  * guard that makes the race safe -- see resolveBuzz in the server.
  */
-export type Phase = "lobby" | "board" | "clueOpen" | "locked" | "finished";
+export type Phase =
+    "lobby" | "board" | "clueOpen" | "locked" | "roundBreak" | "finished";
 
 /** Ambiguous glyphs are omitted: no I/1, no O/0. Codes get read aloud. */
 export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -120,6 +121,9 @@ export interface GameState {
      * true -- a hint that cannot tell is a hint that nags.
      */
     screenConnected: boolean;
+    /** Which round is being played, and how many the board has. */
+    round: number;
+    roundCount: number;
     /**
      * Set while a tiebreaker is being played. The clue is not on the board, so
      * it arrives through activeClue like any other, but nothing is scored.

@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
+    categoriesInRound,
     generateRoomCode,
+    roundCount,
     type ActiveClue,
     type Board,
     type Category,
@@ -42,6 +44,8 @@ export interface Room {
     lockedOut: Set<string>;
     /** Whose pick it is. Advisory; see GameState.control. */
     control: string | null;
+    /** Which round is in play; 0 is the first. */
+    round: number;
     /** Set once the host pushes the current clue's answer to the room. */
     answerRevealed: boolean;
     /**
@@ -91,11 +95,30 @@ export function nextClueId(room: Room, category: Category): string | null {
     return category.clues.find((c) => !room.used.has(c.id))?.id ?? null;
 }
 
-/** Every clue on the board has been played. */
-export function isBoardExhausted(room: Room): boolean {
-    return room.board.categories.every((category) =>
+/** Every clue in the round being played has been played. */
+export function isRoundExhausted(room: Room): boolean {
+    return categoriesInRound(room.board, room.round).every((category) =>
         category.clues.every((clue) => room.used.has(clue.id)),
     );
+}
+
+/** Whether another round is waiting after the current one. */
+export function hasNextRound(room: Room): boolean {
+    return room.round + 1 < roundCount(room.board);
+}
+
+/**
+ * The trailing player, who picks first in the next round -- the comeback the
+ * doubled values exist to create. Falls back to whoever is already picking
+ * when scores are level.
+ */
+export function lastPlaceId(room: Room): string | null {
+    const players = [...room.players.values()];
+    if (!players.length) return null;
+    const worst = Math.min(...players.map((p) => p.score));
+    const trailing = players.filter((p) => p.score === worst);
+    if (trailing.length > 1 && room.control) return room.control;
+    return trailing[0]?.id ?? null;
 }
 
 /**
@@ -146,19 +169,21 @@ export function serialize(room: Room, isHost: boolean): GameState {
         code: room.code,
         phase: room.phase,
         boardTitle: room.board.title,
-        categories: room.board.categories.map((category) => {
-            const nextId = nextClueId(room, category);
-            return {
-                id: category.id,
-                title: category.title,
-                clues: category.clues.map((clue) => ({
-                    id: clue.id,
-                    value: clue.value,
-                    used: room.used.has(clue.id),
-                    openable: clue.id === nextId,
-                })),
-            };
-        }),
+        categories: categoriesInRound(room.board, room.round).map(
+            (category) => {
+                const nextId = nextClueId(room, category);
+                return {
+                    id: category.id,
+                    title: category.title,
+                    clues: category.clues.map((clue) => ({
+                        id: clue.id,
+                        value: clue.value,
+                        used: room.used.has(clue.id),
+                        openable: clue.id === nextId,
+                    })),
+                };
+            },
+        ),
         players: [...room.players.values()].map((p) => ({
             id: p.id,
             name: p.name,
@@ -169,6 +194,8 @@ export function serialize(room: Room, isHost: boolean): GameState {
         lockedBy: room.lockedBy,
         lockedOut: [...room.lockedOut],
         control: room.control,
+        round: room.round,
+        roundCount: roundCount(room.board),
         tiebreak: room.tiebreak !== null,
         winnerIds: room.phase === "finished" ? winnersOf(room) : [],
         answerRevealed: room.answerRevealed,
@@ -203,6 +230,7 @@ export class RoomRegistry {
             lockedBy: null,
             lockedOut: new Set(),
             control: null,
+            round: 0,
             answerRevealed: false,
             tiebreak: null,
             tiebreakWinner: null,

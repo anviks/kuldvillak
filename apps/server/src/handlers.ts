@@ -16,7 +16,9 @@ import {
 import {
     findClue,
     firstPlayerId,
-    isBoardExhausted,
+    hasNextRound,
+    isRoundExhausted,
+    lastPlaceId,
     nextClueId,
     winnersOf,
     serialize,
@@ -80,7 +82,14 @@ export function registerHandlers(
         room.answerRevealed = false;
         room.lockedBy = null;
         room.lockedOut.clear();
-        room.phase = isBoardExhausted(room) ? "finished" : "board";
+        if (!isRoundExhausted(room)) {
+            room.phase = "board";
+        } else {
+            // A round that is played out pauses rather than rolling straight
+            // on: the room wants a moment with the scores, and the board
+            // should not change under an argument about the last answer.
+            room.phase = hasNextRound(room) ? "roundBreak" : "finished";
+        }
     }
 
     /**
@@ -260,6 +269,9 @@ export function registerHandlers(
             if (room.used.has(parsed.data.clueId)) {
                 return reply(cb, fail("Küsimus on juba mängitud"));
             }
+            if (found.category.round !== room.round) {
+                return reply(cb, fail("Küsimus on teisest voorust"));
+            }
             // Categories are played from the top down, so a mis-click cannot
             // spoil a question that should still be in play.
             if (nextClueId(room, found.category) !== parsed.data.clueId) {
@@ -420,6 +432,28 @@ export function registerHandlers(
                     (id) => !contenders.includes(id),
                 ),
             );
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            push(room);
+        });
+
+        socket.on("advanceRound", (cb) => {
+            const room = asHost();
+            if (!room)
+                return reply(cb, fail("Ainult juht saab vooru vahetada"));
+            if (room.phase !== "roundBreak") {
+                return reply(cb, fail("Voor pole veel läbi"));
+            }
+
+            room.round += 1;
+            room.phase = "board";
+            room.activeClueId = null;
+            room.lockedBy = null;
+            room.lockedOut.clear();
+            room.answerRevealed = false;
+            // The trailing player picks first: that is what the doubled values
+            // are for.
+            room.control = lastPlaceId(room);
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);

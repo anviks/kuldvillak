@@ -1000,3 +1000,173 @@ describe("breaking a tie", () => {
         ).toBe(false);
     });
 });
+
+/** A two-round board trimmed to one clue per round, so rounds turn over fast. */
+async function twoRoundGame() {
+    const created = await server.app.inject({
+        method: "POST",
+        url: "/api/boards",
+        headers: asUserHeaders(HOST_USER),
+        payload: {},
+    });
+    const board = created.json<Board>();
+    const edit = (method: "POST" | "DELETE", url: string) =>
+        server.app.inject({
+            method,
+            url: `/api/boards/${board.id}${url}`,
+            headers: asUserHeaders(HOST_USER),
+        });
+
+    for (const category of board.categories.slice(1)) {
+        await edit("DELETE", `/categories/${category.id}`);
+    }
+    for (let i = 0; i < 4; i++) await edit("DELETE", "/rounds/0/rows/1");
+    await edit("POST", "/rounds");
+
+    const host = await open(HOST_USER);
+    const room = await host.ask("createRoom", { boardId: board.id });
+    const p1 = await open();
+    const j1 = await p1.ask("joinRoom", { code: room.code, name: "Mari" });
+    const p2 = await open();
+    const j2 = await p2.ask("joinRoom", { code: room.code, name: "Jaan" });
+    await host.ask("startGame");
+    const state = await host.until((s) => s.phase === "board");
+
+    return { host, p1, p2, j1, j2, state };
+}
+
+describe("two rounds", () => {
+    it("shows only the round being played", async () => {
+        const { state } = await twoRoundGame();
+        expect(state.round).toBe(0);
+        expect(state.roundCount).toBe(2);
+        expect(state.categories).toHaveLength(1);
+        expect(state.categories[0]!.clues).toHaveLength(1);
+    });
+
+    it("pauses at a round break rather than rolling straight on", async () => {
+        const { host, state } = await twoRoundGame();
+        await host.ask("openClue", {
+            clueId: state.categories[0]!.clues[0]!.id,
+        });
+        await host.ask("closeClue");
+
+        const paused = await host.until((s) => s.phase === "roundBreak");
+        expect(paused.round).toBe(0);
+    });
+
+    it("doubles the values in the second round", async () => {
+        const { host, state } = await twoRoundGame();
+        expect(state.categories[0]!.clues[0]!.value).toBe(100);
+
+        await host.ask("openClue", {
+            clueId: state.categories[0]!.clues[0]!.id,
+        });
+        await host.ask("closeClue");
+        await host.until((s) => s.phase === "roundBreak");
+        await host.ask("advanceRound");
+
+        const second = await host.until((s) => s.round === 1);
+        expect(second.phase).toBe("board");
+        expect(second.categories[0]!.clues[0]!.value).toBe(200);
+    });
+
+    it("gives the first pick to the trailing player", async () => {
+        const { host, p1, state, j1, j2 } = await twoRoundGame();
+        // Mari answers wrongly, so she trails going into round two.
+        await host.ask("openClue", {
+            clueId: state.categories[0]!.clues[0]!.id,
+        });
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: false });
+        await host.ask("closeClue");
+        await host.until((s) => s.phase === "roundBreak");
+
+        await host.ask("advanceRound");
+        const second = await host.until((s) => s.round === 1);
+        expect(second.control).toBe(j1.playerId);
+        expect(second.control).not.toBe(j2.playerId);
+    });
+
+    it("finishes after the last round rather than pausing", async () => {
+        const { host, state } = await twoRoundGame();
+        await host.ask("openClue", {
+            clueId: state.categories[0]!.clues[0]!.id,
+        });
+        await host.ask("closeClue");
+        await host.until((s) => s.phase === "roundBreak");
+        await host.ask("advanceRound");
+
+        const second = await host.until((s) => s.round === 1);
+        await host.ask("openClue", {
+            clueId: second.categories[0]!.clues[0]!.id,
+        });
+        await host.ask("closeClue");
+
+        expect((await host.until((s) => s.phase === "finished")).phase).toBe(
+            "finished",
+        );
+    });
+
+    it("finishes straight away on a single-round board", async () => {
+        const { host, clueId } = await oneClueGame();
+        await host.ask("openClue", { clueId });
+        await host.ask("closeClue");
+        expect((await host.until((s) => s.phase === "finished")).phase).toBe(
+            "finished",
+        );
+    });
+
+    it("refuses to advance before the round is played out", async () => {
+        const { host } = await twoRoundGame();
+        expect((await host.ask("advanceRound")).ok).toBe(false);
+    });
+
+    it("refuses to advance from a player socket", async () => {
+        const { host, p1, state } = await twoRoundGame();
+        await host.ask("openClue", {
+            clueId: state.categories[0]!.clues[0]!.id,
+        });
+        await host.ask("closeClue");
+        await host.until((s) => s.phase === "roundBreak");
+        expect((await p1.ask("advanceRound")).ok).toBe(false);
+    });
+
+    it("will not open a clue belonging to another round", async () => {
+        const created = await server.app.inject({
+            method: "POST",
+            url: "/api/boards",
+            headers: asUserHeaders(HOST_USER),
+            payload: {},
+        });
+        const board = created.json<Board>();
+        await server.app.inject({
+            method: "POST",
+            url: `/api/boards/${board.id}/rounds`,
+            headers: asUserHeaders(HOST_USER),
+        });
+
+        const full = await server.app.inject({
+            url: `/api/boards/${board.id}`,
+            headers: asUserHeaders(HOST_USER),
+        });
+        const secondRoundClue = full
+            .json<Board>()
+            .categories.find((c) => c.round === 1)!.clues[0]!;
+
+        const host = await open(HOST_USER);
+        await host.ask("createRoom", { boardId: board.id });
+        await host.ask("startGame");
+        const state = await host.until((s) => s.phase === "board");
+
+        // It is the top clue of its own category, so only the round check
+        // stands between it and being opened a round early.
+        expect(state.categories.some((c) => c.round === 1)).toBe(false);
+        const res = await host.ask("openClue", {
+            clueId: secondRoundClue.id,
+        });
+        expect(res.ok).toBe(false);
+        expect(host.latest()!.phase).toBe("board");
+    });
+});
