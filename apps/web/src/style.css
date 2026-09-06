@@ -24,6 +24,19 @@ body {
     overscroll-behavior: none;
 }
 
+/*
+ * The buzzer. touch-action:none, not manipulation -- manipulation still allows
+ * panning, so a drag beginning on the button is a scroll gesture and
+ * pointerdown fires at its start. That let a scroll (Firefox's address bar
+ * makes the page scrollable) register as a buzz.
+ */
+.buzz {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
 /* Applied to anything meant to be tapped hard and fast. */
 .tap {
     touch-action: manipulation;

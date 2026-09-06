@@ -86,7 +86,10 @@ async function join() {
     if (wakeLockSupported.value) requestWakeLock("screen").catch(() => {});
 }
 
-function onBuzz() {
+function onBuzz(event: PointerEvent) {
+    // Ignore a second finger and non-primary mouse buttons; the first press
+    // is the one that counts.
+    if (!event.isPrimary || event.button !== 0) return;
     if (!armed.value) return;
     buzz();
     navigator.vibrate?.(60);
@@ -94,7 +97,10 @@ function onBuzz() {
 </script>
 
 <template>
-    <main class="flex min-h-screen flex-col">
+    <main
+        class="flex flex-col"
+        :class="playerId ? 'h-dvh overflow-hidden' : 'min-h-dvh'"
+    >
         <!-- Name entry -->
         <section v-if="!playerId" class="m-auto w-full max-w-sm space-y-5 px-6">
             <header class="text-center">
@@ -148,7 +154,7 @@ function onBuzz() {
         dead weight in a race decided by arrival order at the server.
       -->
             <button
-                class="tap m-5 flex flex-1 flex-col items-center justify-center rounded-[2.5rem] text-center transition-transform duration-75"
+                class="buzz m-5 flex flex-1 flex-col items-center justify-center rounded-[2.5rem] text-center transition-transform duration-75"
                 :class="{
                     'bg-villak-gold text-villak-ink active:scale-[0.97]': armed,
                     'bg-emerald-500 text-white': iHaveTheBuzzer,
