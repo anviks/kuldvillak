@@ -139,34 +139,78 @@ silently lacked it.
 
 ## Authentication
 
-Cloudflare Access sits in front of the tunnel and authenticates authors; the app
-verifies the assertion it signs and uses the verified email as the owner id.
-There are no passwords, sessions or reset flows in this codebase.
+Authors sign in with **OpenID Connect**, run by this app. There is no gateway in
+front of the origin: every authoring route checks the session itself.
 
-**The `Cf-Access-Jwt-Assertion` header is never trusted on its own.** Anything
-able to reach the origin directly could set it, which on a home server is not
-hypothetical. Only a valid signature from the team's JWKS, carrying the expected
-audience, counts.
-
-```bash
-CF_ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
-CF_ACCESS_AUD=<application audience tag from the Access app>
+```
+browser ──▶ /api/auth/login ──▶ provider ──▶ /api/auth/callback ──▶ session cookie
 ```
 
-Set up an Access application covering the authoring surface, and **leave the
-player paths ungated** or phones will be asked to log in:
+Endpoints come from the provider's discovery document rather than being written
+down, so **the provider is a setting**. Google is what the defaults describe;
+pointing `OIDC_ISSUER` at a self-hosted Keycloak, Authentik or Zitadel needs no
+code change.
 
-| path                                              | gated |
-| ------------------------------------------------- | ----- |
-| `/api/boards*`, `/api/me`, `/boards/*`            | yes   |
-| `/play/*`, `/screen/*`, `/socket.io/*`, `/health` | no    |
+```bash
+OIDC_ISSUER=https://accounts.google.com
+OIDC_CLIENT_ID=<client id>
+OIDC_CLIENT_SECRET=<client secret>
+PUBLIC_URL=https://kuldvillak.example.com     # builds the redirect URI
+AUTH_ALLOWED_EMAILS=you@example.com,friend@example.com
+```
 
-Hosting authenticates over the socket handshake, so the Access cookie has to
-reach `/socket.io` for the host -- gating that path would break hosting while
-also breaking every player. Hosting is instead authorised inside the app, from
-the identity resolved on the handshake.
+Register `https://<your host>/api/auth/callback` as the redirect URI with the
+provider; it has to match exactly.
 
-Without both variables set, the server falls back to a **development
+**This replaced Cloudflare Access.** Access gated the origin at the edge, which
+was tidy, but its free tier is 50 seats on a plan that bills automatically past
+them — not something to leave pointed at a public hostname.
+
+### What has to hold before a session is issued
+
+1. The `id_token` is signed by the provider, checked against its published JWKS.
+2. It carries our `client_id` as the audience — a token minted for another
+   client of the same provider is not a sign-in here.
+3. Its `nonce` matches the sign-in that was actually started here.
+4. The `state` matches a cookie set when that sign-in started, which is what
+   proves it is the same browser and stops a link signing you in as somebody
+   else.
+5. `email_verified` is true. Without it, a provider that lets anyone claim any
+   address would let them claim one on the allowlist.
+
+Only then does the allowlist decide whether that verified person is allowed in
+at all. Being who you say you are and being welcome are separate questions.
+
+`AUTH_ALLOWED_EMAILS` is the entire access model: there are no accounts to
+register, reset or lock out, because the set of people who host a quiz is small
+and known. An empty list **refuses to boot** rather than locking the owner out
+of their own boards. Comparison ignores case and spacing.
+
+### Sessions
+
+A session is 256 random bits in an `HttpOnly`, `SameSite=Lax` cookie, `Secure`
+in production. The database stores a SHA-256 of it rather than the token, so a
+copy of the file is a list of who was signed in, not a set of working
+credentials. They last 30 days, are checked against the database on every
+request, and signing out deletes the row — a cookie that survives in a browser
+stops meaning anything immediately.
+
+`SameSite=Lax` is the whole of the CSRF defence, and it is enough here: it
+still sends the cookie on the provider's redirect back, which is a top-level
+navigation, while withholding it from cross-site posts — and every mutation in
+this API is a non-GET request.
+
+**Players never sign in.** Joining is a room code and a name, and always will be
+— nobody signs up to press a buzzer. A connection carrying no session still
+connects; it is only refused _hosting_. Gating the socket itself would break
+every phone in the room.
+
+Hosting is authorised on the Socket.IO handshake rather than an HTTP route,
+which is why the authenticator takes raw headers instead of a Fastify request:
+one function then covers both, and the session cookie is read the same way in
+each.
+
+Without a provider configured, the server falls back to a **development
 authenticator** that treats every request as the same signed-in user
 (`x-dev-user` to act as someone else). That fallback refuses to run when
 `NODE_ENV=production`: the server declines to start rather than silently
@@ -345,8 +389,12 @@ Environment=NODE_ENV=production
 Environment=PORT=3000
 Environment=HOST=127.0.0.1
 Environment=DATABASE_PATH=/var/lib/kuldvillak/kuldvillak.db
-Environment=CF_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
-Environment=CF_ACCESS_AUD=<audience-tag>
+Environment=PUBLIC_URL=https://kuldvillak.example.com
+Environment=OIDC_ISSUER=https://accounts.google.com
+Environment=OIDC_CLIENT_ID=<client id>
+Environment=AUTH_ALLOWED_EMAILS=you@example.com
+# OIDC_CLIENT_SECRET lives here, root-owned and mode 600 -- see below.
+EnvironmentFile=/etc/kuldvillak.env
 ExecStart=/usr/local/bin/node --enable-source-maps /srv/kuldvillak/index.js
 Restart=always
 RestartSec=2
@@ -362,6 +410,10 @@ ReadWritePaths=/var/lib/kuldvillak
 [Install]
 WantedBy=multi-user.target
 ```
+
+**Keep `OIDC_CLIENT_SECRET` out of the unit file.** Unit files are
+world-readable; put it in a root-owned file instead and pull it in with
+`EnvironmentFile=/etc/kuldvillak.env` (mode 600).
 
 **`ExecStart` must be an absolute path to a real `node`.** A unit does not
 inherit your login shell's environment, so its `PATH` is roughly
@@ -385,8 +437,10 @@ tunnel needs.
   but do not disable the heartbeat, and remember this if you ever swap to raw `ws`.
 - Confirm **WebSockets** are enabled under Network in the Cloudflare dashboard (on by
   default).
-- Add a **cache rule bypassing `/socket.io/*`**. Vite emits hash-named assets, so the
-  rest of the build can be cached hard while `index.html` stays uncached.
+- Add a **cache rule bypassing `/socket.io/*` and `/api/*`**. Vite emits hash-named
+  assets, so the rest of the build can be cached hard while `index.html` stays
+  uncached. `/api/*` matters more now that sign-in lives there: a cached redirect
+  carrying somebody's `Set-Cookie` would be a very bad day.
 - Keep it to **one server process**. Game rooms are in-memory, so a second instance
   would not see the first one's rooms.
 
