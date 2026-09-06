@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createDb, type Db } from "./db";
 import { sessions } from "./db/schema";
 import { sessionAuth } from "./auth";
+import { emailAllowList } from "./allowlist";
 import { parseCookies, serializeCookie, clearCookie } from "./cookies";
 import {
     consumeAuthFlow,
@@ -131,9 +132,12 @@ describe("a sign-in attempt", () => {
 });
 
 describe("the cookie authenticator", () => {
+    /** Everyone in these tests is allowed; revocation has its own block. */
+    const anyone = emailAllowList(`${ALICE},bob@example.com`);
+
     it("resolves the session in the cookie header", async () => {
         const token = createSession(db, ALICE);
-        const auth = sessionAuth(db);
+        const auth = sessionAuth(db, anyone);
         const identity = await auth({
             cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
         });
@@ -141,21 +145,68 @@ describe("the cookie authenticator", () => {
     });
 
     it("is nobody without a cookie, which is how players connect", async () => {
-        expect(await sessionAuth(db)({})).toBeNull();
+        expect(await sessionAuth(db, anyone)({})).toBeNull();
     });
 
     it("is nobody when the cookie is not a session we issued", async () => {
-        const auth = sessionAuth(db);
+        const auth = sessionAuth(db, anyone);
         expect(await auth({ cookie: `${SESSION_COOKIE}=forged` })).toBeNull();
     });
 
     it("ignores other cookies sharing the header", async () => {
         const token = createSession(db, ALICE);
-        const auth = sessionAuth(db);
+        const auth = sessionAuth(db, anyone);
         const identity = await auth({
             cookie: `theme=dark; ${SESSION_COOKIE}=${token}; other=1`,
         });
         expect(identity).toEqual({ email: ALICE });
+    });
+});
+
+describe("removing somebody from the allowlist", () => {
+    const stillAllowed = emailAllowList("bob@example.com");
+
+    it("stops their session working on the very next request", async () => {
+        const token = createSession(db, ALICE);
+        // Checked once at sign-in, this would keep working until the cookie
+        // expired -- up to thirty days after they were removed.
+        expect(
+            await sessionAuth(
+                db,
+                stillAllowed,
+            )({
+                cookie: `${SESSION_COOKIE}=${token}`,
+            }),
+        ).toBeNull();
+    });
+
+    it("takes every session they hold, not just the one that asked", async () => {
+        const laptop = createSession(db, ALICE);
+        const phone = createSession(db, ALICE);
+
+        await sessionAuth(
+            db,
+            stillAllowed,
+        )({
+            cookie: `${SESSION_COOKIE}=${laptop}`,
+        });
+
+        // Otherwise a second browser keeps working until somebody uses it.
+        expect(findSession(db, phone)).toBeNull();
+        expect(findSession(db, laptop)).toBeNull();
+    });
+
+    it("leaves everyone else alone", async () => {
+        const mine = createSession(db, ALICE);
+        const theirs = createSession(db, "bob@example.com");
+
+        await sessionAuth(
+            db,
+            stillAllowed,
+        )({
+            cookie: `${SESSION_COOKIE}=${mine}`,
+        });
+        expect(findSession(db, theirs)).toBe("bob@example.com");
     });
 });
 

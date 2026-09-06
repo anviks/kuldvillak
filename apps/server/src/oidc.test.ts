@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -7,7 +10,7 @@ import { io as connect } from "socket.io-client";
 import type { Board, Me } from "@kuldvillak/shared";
 import { buildServer, type BuiltServer } from "./index";
 import { safeRedirect } from "./routes/auth";
-import { emailAllowList } from "./oidc";
+import { emailAllowList } from "./allowlist";
 
 const OWNER = "owner@example.com";
 const STRANGER = "someone@example.com";
@@ -436,6 +439,61 @@ describe("refusing to sign in", () => {
             headers: { cookie: cookieHeader(jar) },
         });
         await expectRefused(res, "cancelled");
+    });
+});
+
+describe("removing somebody, end to end", () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("revokes a live session without restarting the server", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "kuldvillak-allow-"));
+        const listFile = join(dir, "emails");
+        writeFileSync(listFile, `${OWNER}\n`);
+        vi.stubEnv("AUTH_ALLOWED_EMAILS_FILE", listFile);
+
+        const built = await buildServer({
+            databasePath: ":memory:",
+            oidc: {
+                issuer: provider.issuer,
+                clientId: "kuldvillak-test",
+                clientSecret: "shh",
+                redirectUri: "http://localhost:3000/api/auth/callback",
+            },
+        });
+
+        // Sign in while they are still on the list.
+        const login = await built.app.inject({ url: "/api/auth/login" });
+        const jar = cookiesFrom(login.headers["set-cookie"]);
+        const authorize = new URL(login.headers.location as string);
+        const state = authorize.searchParams.get("state")!;
+        provider.claims = validClaims(authorize.searchParams.get("nonce")!);
+
+        const done = await built.app.inject({
+            url: `/api/auth/callback?code=c&state=${encodeURIComponent(state)}`,
+            headers: { cookie: cookieHeader(jar) },
+        });
+        const session = cookiesFrom(done.headers["set-cookie"]);
+        const asThem = { cookie: cookieHeader(session) };
+
+        const before = await built.app.inject({
+            url: "/api/me",
+            headers: asThem,
+        });
+        expect(before.statusCode).toBe(200);
+
+        // Now take them off the list. One line, one save, no restart.
+        writeFileSync(listFile, "someone-else@example.com\n");
+        const later = new Date(Date.now() + 2000);
+        utimesSync(listFile, later, later);
+
+        const after = await built.app.inject({
+            url: "/api/me",
+            headers: asThem,
+        });
+        expect(after.statusCode).toBe(401);
+
+        await built.close();
+        rmSync(dir, { recursive: true, force: true });
     });
 });
 

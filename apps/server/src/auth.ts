@@ -1,7 +1,8 @@
 import type { IncomingHttpHeaders } from "node:http";
+import type { AllowList } from "./allowlist";
 import { parseCookies } from "./cookies";
 import type { Db } from "./db";
-import { findSession, SESSION_COOKIE } from "./sessions";
+import { deleteSessionsFor, findSession, SESSION_COOKIE } from "./sessions";
 
 export interface Identity {
     /** Verified email from the identity provider; used as the owner id. */
@@ -24,13 +25,28 @@ export type Authenticator = (
  * Nothing has to gate the origin for this to be safe: the cookie is only ever
  * handed out at the end of a verified sign-in, and is checked against the
  * database on every request.
+ *
+ * The allowlist is checked here too, not only when signing in. Checking it
+ * once and then issuing a thirty-day cookie would mean removing somebody took
+ * up to thirty days to actually remove them -- which is not an allowlist, it
+ * is a gate that once let them through.
  */
-export function sessionAuth(db: Db): Authenticator {
+export function sessionAuth(db: Db, allowList: AllowList): Authenticator {
     return async (headers) => {
         const token = parseCookies(headers)[SESSION_COOKIE];
         if (!token) return null;
+
         const email = findSession(db, token);
-        return email ? { email } : null;
+        if (!email) return null;
+
+        if (!allowList.allows(email)) {
+            // Every session they hold, not just the one that made this
+            // request: being removed should not leave a second browser
+            // working until somebody happens to use it.
+            deleteSessionsFor(db, email);
+            return null;
+        }
+        return { email };
     };
 }
 

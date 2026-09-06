@@ -156,7 +156,8 @@ OIDC_ISSUER=https://accounts.google.com
 OIDC_CLIENT_ID=<client id>
 OIDC_CLIENT_SECRET=<client secret>
 PUBLIC_URL=https://kuldvillak.example.com     # builds the redirect URI
-AUTH_ALLOWED_EMAILS=you@example.com,friend@example.com
+AUTH_ALLOWED_EMAILS_FILE=/etc/kuldvillak/allowed-emails   # preferred
+AUTH_ALLOWED_EMAILS=you@example.com,friend@example.com    # or inline
 ```
 
 Register `https://<your host>/api/auth/callback` as the redirect URI with the
@@ -181,10 +182,39 @@ them — not something to leave pointed at a public hostname.
 Only then does the allowlist decide whether that verified person is allowed in
 at all. Being who you say you are and being welcome are separate questions.
 
-`AUTH_ALLOWED_EMAILS` is the entire access model: there are no accounts to
-register, reset or lock out, because the set of people who host a quiz is small
-and known. An empty list **refuses to boot** rather than locking the owner out
-of their own boards. Comparison ignores case and spacing.
+### The allowlist
+
+The allowlist is the entire access model. There is **no registration path
+anywhere in the app** — nothing to sign up for, reset or lock out — because the
+set of people who host a quiz is small and known. Adding somebody is a line;
+removing them is deleting one.
+
+Prefer the file. One address per line, `#` comments allowed:
+
+```
+# the people who host
+you@example.com
+friend@example.com   # joined for the christmas quiz
+```
+
+It is re-read whenever it changes, so adding a friend is a line and a save.
+The environment variable works too, but changing it means editing the unit and
+restarting — and a restart drops every live socket in the middle of whatever
+game is being played.
+
+**The list is checked on every request, not only at sign-in.** Checking it once
+and then issuing a thirty-day cookie would mean removing somebody took up to
+thirty days to actually remove them, which is not an allowlist — it is a gate
+that once let them through. A request from an address no longer on the list
+fails, and every session that address holds is deleted, so a second browser
+does not keep working until somebody happens to use it.
+
+An empty list, or a file that is not there, **refuses to boot** rather than
+locking the owner out of their own boards. If the file disappears while the
+server is running, the last list it read stays in force: anyone able to delete
+that file could equally have emptied it, so failing closed protects nobody and
+would strand the owner outside their own boards. Comparison ignores case and
+spacing, which a hand-edited file will not get right.
 
 ### Sessions
 
@@ -392,7 +422,7 @@ Environment=DATABASE_PATH=/var/lib/kuldvillak/kuldvillak.db
 Environment=PUBLIC_URL=https://kuldvillak.example.com
 Environment=OIDC_ISSUER=https://accounts.google.com
 Environment=OIDC_CLIENT_ID=<client id>
-Environment=AUTH_ALLOWED_EMAILS=you@example.com
+Environment=AUTH_ALLOWED_EMAILS_FILE=/etc/kuldvillak/allowed-emails
 # OIDC_CLIENT_SECRET lives here, root-owned and mode 600 -- see below.
 EnvironmentFile=/etc/kuldvillak.env
 ExecStart=/usr/local/bin/node --enable-source-maps /srv/kuldvillak/index.js

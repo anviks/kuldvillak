@@ -11,7 +11,8 @@ import type {
 import { devAuth, sessionAuth, type Authenticator } from "./auth";
 import { DEFAULT_DB_PATH, WEB_DIST } from "./paths";
 import { createDb, type Db } from "./db";
-import { emailAllowList, OidcClient, type OidcConfig } from "./oidc";
+import { emailAllowList, fileAllowList, type AllowList } from "./allowlist";
+import { OidcClient, type OidcConfig } from "./oidc";
 import { registerAuthRoutes } from "./routes/auth";
 import { sweepExpired } from "./sessions";
 import { getBoard, getBoardOwner, reseedSampleBoard } from "./boards-repo";
@@ -38,6 +39,21 @@ function resolveOidc(): OidcConfig | null {
 }
 
 /**
+ * A file when one is configured, the environment otherwise.
+ *
+ * The file is the better of the two for a running server: adding somebody is a
+ * line and a save, where an environment variable means editing the unit and
+ * restarting -- and a restart drops every live socket mid-game.
+ */
+function resolveAllowList(opts: { allowedEmails?: string[] }): AllowList {
+    if (opts.allowedEmails) return emailAllowList(opts.allowedEmails.join(","));
+
+    const path = process.env.AUTH_ALLOWED_EMAILS_FILE;
+    if (path) return fileAllowList(path);
+    return emailAllowList(process.env.AUTH_ALLOWED_EMAILS);
+}
+
+/**
  * Real sign-in when a provider is configured, the development stand-in
  * otherwise -- but never the stand-in in production, where a missing
  * configuration would silently treat every visitor as a signed-in user.
@@ -52,9 +68,7 @@ function resolveAuth(
     isAllowed: (email: string) => boolean;
 } {
     const config = opts.oidc ?? resolveOidc();
-    const allowList = emailAllowList(
-        opts.allowedEmails?.join(",") ?? process.env.AUTH_ALLOWED_EMAILS,
-    );
+    const allowList = resolveAllowList(opts);
     const isAllowed = (email: string) => allowList.allows(email);
 
     if (config) {
@@ -62,11 +76,12 @@ function resolveAuth(
         // their own boards, which is worth saying now rather than at 3am.
         if (allowList.size === 0) {
             throw new Error(
-                "Refusing to start: AUTH_ALLOWED_EMAILS is empty, so nobody could sign in.",
+                `Refusing to start: the allowlist (${allowList.source}) is empty, ` +
+                    "so nobody could sign in.",
             );
         }
         return {
-            auth: sessionAuth(db),
+            auth: sessionAuth(db, allowList),
             client: new OidcClient(config),
             isAllowed,
         };
