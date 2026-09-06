@@ -22,6 +22,7 @@ interface PersistedRoom {
     answerRevealed: boolean;
     tiebreak: Room["tiebreak"];
     tiebreakWinner: string | null;
+    armed: boolean;
     final: Room["final"];
     used: string[];
     players: { id: string; name: string; score: number; token: string }[];
@@ -42,6 +43,7 @@ function serialize(room: Room): PersistedRoom {
         answerRevealed: room.answerRevealed,
         tiebreak: room.tiebreak,
         tiebreakWinner: room.tiebreakWinner,
+        armed: room.armed,
         final: room.final,
         used: [...room.used],
         players: [...room.players.values()].map((p) => ({
@@ -83,6 +85,15 @@ function deserialize(saved: PersistedRoom): Room {
         tiebreakWinner: saved.tiebreakWinner ?? null,
         // Rows written before the final round existed had none.
         final: saved.final ?? null,
+        // A window cannot survive either. Everyone was disconnected while the
+        // process was down, so whatever was left of a five-second countdown is
+        // not time anybody actually had -- a timed board goes back to waiting
+        // for the host to open the buzzers, and an untimed one is unchanged.
+        armed: saved.board.timers ? false : (saved.armed ?? true),
+        deadline: null,
+        deadlineKind: null,
+        deadlineTotalMs: null,
+        timer: null,
         used: new Set(saved.used),
         watchers: new Set(),
         lastActivity: saved.lastActivity,

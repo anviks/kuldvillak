@@ -11,6 +11,7 @@ import {
     type FinalState,
     type GameState,
     type Phase,
+    type TimerKind,
 } from "@kuldvillak/shared";
 
 /**
@@ -74,6 +75,26 @@ export interface Room {
         revealing: string | null;
         results: FinalResult[];
     } | null;
+    /**
+     * Whether the buzzers are open. See GameState.armed: on a timed board the
+     * host opens them once the clue has been read aloud, on an untimed board
+     * they open with the clue.
+     */
+    armed: boolean;
+    /**
+     * When the current window closes, as absolute epoch milliseconds, and
+     * which window it is. Absolute rather than a remaining duration so that a
+     * snapshot built at any moment reports the truth without bookkeeping.
+     */
+    deadline: number | null;
+    deadlineKind: TimerKind | null;
+    /** What the current window started at, so clients can draw a proportion. */
+    deadlineTotalMs: number | null;
+    /**
+     * Live handle for the deadline above. Never persisted: a timeout belongs
+     * to the process that scheduled it.
+     */
+    timer: NodeJS.Timeout | null;
     /** Socket ids of attached tabloo screens. */
     watchers: Set<string>;
     /** Clue ids already played. */
@@ -168,6 +189,20 @@ export function finalOrder(room: Room, participants: string[]): string[] {
 
 export function hasFinal(room: Room): boolean {
     return room.board.final !== null;
+}
+
+/** Whether this room plays against the clock at all. */
+export function isTimed(room: Room): boolean {
+    return room.board.timers !== null;
+}
+
+/**
+ * Whether anyone is still able to buzz. Re-arming a window that nobody may
+ * enter would just tick down to nothing, and on a tiebreaker everyone who is
+ * not a contender is already locked out, so the same question answers both.
+ */
+export function anyoneCanBuzz(room: Room): boolean {
+    return [...room.players.keys()].some((id) => !room.lockedOut.has(id));
 }
 
 /** The most a player may risk: everything they have, and no more. */
@@ -283,6 +318,16 @@ export function serialize(
         round: room.round,
         roundCount: roundCount(room.board),
         tiebreak: room.tiebreak !== null,
+        armed: room.armed,
+        timer:
+            room.deadline !== null && room.deadlineKind !== null
+                ? {
+                      kind: room.deadlineKind,
+                      remainingMs: Math.max(0, room.deadline - Date.now()),
+                      totalMs: room.deadlineTotalMs ?? 0,
+                  }
+                : null,
+        timers: room.board.timers,
         final: serializeFinal(room, { isHost, viewerId }),
         winnerIds: room.phase === "finished" ? winnersOf(room) : [],
         answerRevealed: room.answerRevealed,
@@ -319,6 +364,11 @@ export class RoomRegistry {
             control: null,
             round: 0,
             answerRevealed: false,
+            armed: false,
+            deadline: null,
+            deadlineKind: null,
+            deadlineTotalMs: null,
+            timer: null,
             tiebreak: null,
             tiebreakWinner: null,
             final: null,
@@ -418,6 +468,7 @@ export class RoomRegistry {
                     for (const player of room.players.values()) {
                         if (player.graceTimer) clearTimeout(player.graceTimer);
                     }
+                    if (room.timer) clearTimeout(room.timer);
                     this.rooms.delete(code);
                     this.onEvict?.(code);
                 }
@@ -437,6 +488,7 @@ export class RoomRegistry {
             for (const player of room.players.values()) {
                 if (player.graceTimer) clearTimeout(player.graceTimer);
             }
+            if (room.timer) clearTimeout(room.timer);
         }
         this.rooms.clear();
     }

@@ -75,6 +75,25 @@ export interface TimerSettings {
     finalSeconds: number;
 }
 
+/** Which window is counting down. */
+export type TimerKind = "buzz" | "answer" | "final";
+
+/**
+ * A running countdown, as a viewer receives it.
+ *
+ * Deliberately a remaining duration rather than an absolute deadline: a phone
+ * with a badly set clock would render an absolute time wrongly, and there is
+ * nothing to gain from making every client agree with the server's clock when
+ * the server is the only thing that actually decides when a window closes.
+ */
+export interface TimerState {
+    kind: TimerKind;
+    /** Left at the instant this snapshot was built. */
+    remainingMs: number;
+    /** What the window started at, so a client can render a proportion. */
+    totalMs: number;
+}
+
 /** Roughly the show's pacing, and the shape a new board starts with. */
 export const DEFAULT_TIMERS: TimerSettings = {
     buzzSeconds: 5,
@@ -206,6 +225,19 @@ export interface GameState {
     screenConnected: boolean;
     /** Set once the final round begins; null when a board has none. */
     final: FinalState | null;
+    /**
+     * Whether the buzzers are open.
+     *
+     * On a timed board the host opens them deliberately, once the clue has
+     * been read aloud -- otherwise a long clue would eat the players' time and
+     * a slow reader would be punished for it. On an untimed board they open
+     * with the clue, exactly as they always have.
+     */
+    armed: boolean;
+    /** The window currently counting down, if any. */
+    timer: TimerState | null;
+    /** Null on a board that plays untimed. */
+    timers: TimerSettings | null;
     /** Which round is being played, and how many the board has. */
     round: number;
     roundCount: number;

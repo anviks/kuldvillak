@@ -14,8 +14,10 @@ import {
     type ClientToServerEvents,
     type Err,
     type ServerToClientEvents,
+    type TimerKind,
 } from "@kuldvillak/shared";
 import {
+    anyoneCanBuzz,
     findClue,
     firstPlayerId,
     finalOrder,
@@ -23,6 +25,7 @@ import {
     hasFinal,
     hasNextRound,
     isRoundExhausted,
+    isTimed,
     lastPlaceId,
     nextClueId,
     wagerCeiling,
@@ -95,11 +98,115 @@ export function registerHandlers(
     loadBoard: (boardId: string, email: string) => Board | null,
     persist: (room: Room) => void,
 ): void {
+    /** Drops any pending window. Safe when none is running. */
+    function clearDeadline(room: Room): void {
+        if (room.timer) clearTimeout(room.timer);
+        room.timer = null;
+        room.deadline = null;
+        room.deadlineKind = null;
+        room.deadlineTotalMs = null;
+    }
+
+    /**
+     * Starts a window.
+     *
+     * The server owns the clock outright: clients are told only how much is
+     * left at the moment a snapshot was built, and the expiry happens here.
+     * A phone on a slow connection therefore loses a little of the animation
+     * and none of its time, which is the whole reason not to run the countdown
+     * on the client.
+     */
+    function startDeadline(
+        room: Room,
+        kind: TimerKind,
+        seconds: number,
+        onExpire: () => void,
+    ): void {
+        clearDeadline(room);
+        const ms = seconds * 1000;
+        room.deadline = Date.now() + ms;
+        room.deadlineKind = kind;
+        room.deadlineTotalMs = ms;
+
+        const handle = setTimeout(() => {
+            // A window that was replaced or cancelled between firing and
+            // running must not take effect.
+            if (room.timer !== handle) return;
+            clearDeadline(room);
+            onExpire();
+            push(room);
+        }, ms);
+        handle.unref();
+        room.timer = handle;
+    }
+
+    /**
+     * Opens the buzzers and starts the window to press one. On an untimed
+     * board there is no window, so this is only a flag.
+     */
+    function armBuzzers(room: Room): void {
+        room.armed = true;
+        const timers = room.board.timers;
+        if (!timers) return clearDeadline(room);
+
+        startDeadline(room, "buzz", timers.buzzSeconds, () => {
+            // Nobody rang in. The buzzers close; what happens to the clue is
+            // left to the host, who may reveal it, re-open the buzzers, or
+            // move on.
+            room.armed = false;
+        });
+    }
+
+    /**
+     * Where a freshly opened clue leaves the buzzers: open at once when the
+     * board is untimed, and shut until the host has read the clue aloud when
+     * it is not.
+     */
+    function holdBuzzers(room: Room): void {
+        clearDeadline(room);
+        room.armed = !isTimed(room);
+    }
+
+    /** Re-opens the buzzers for whoever is left, or shuts them if nobody is. */
+    function rearmBuzzers(room: Room): void {
+        if (!anyoneCanBuzz(room)) {
+            clearDeadline(room);
+            room.armed = false;
+            return;
+        }
+        armBuzzers(room);
+    }
+
+    /**
+     * A wrong answer, whether the host judged it so or the clock ran out.
+     *
+     * Running out of time counts as being wrong: if it did not, buzzing
+     * instantly and saying nothing would be the strongest move on the board.
+     */
+    function markWrong(room: Room, playerId: string): void {
+        // A tiebreaker settles a placing rather than adding to a score, so
+        // nothing changes hands there.
+        if (!room.tiebreak) {
+            const found = room.activeClueId
+                ? findClue(room, room.activeClueId)
+                : null;
+            const player = room.players.get(playerId);
+            if (player && found) player.score -= found.clue.value;
+        }
+        room.lockedOut.add(playerId);
+        room.lockedBy = null;
+        room.answerRevealed = false;
+        room.phase = "clueOpen";
+        rearmBuzzers(room);
+    }
+
     /**
      * Where a room lands once a clue has been consumed. Both callers go
      * through here so they cannot disagree about when a game is over.
      */
     function afterClue(room: Room): void {
+        clearDeadline(room);
+        room.armed = false;
         room.activeClueId = null;
         room.answerRevealed = false;
         room.lockedBy = null;
@@ -311,6 +418,24 @@ export function registerHandlers(
             room.answerRevealed = false;
             room.lockedBy = null;
             room.lockedOut.clear();
+            holdBuzzers(room);
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            push(room);
+        });
+
+        socket.on("armBuzzers", (cb) => {
+            const room = asHost();
+            if (!room) return reply(cb, fail("Ainult juht saab nupud avada"));
+            if (room.phase !== "clueOpen") {
+                return reply(cb, fail("Ükski küsimus pole avatud"));
+            }
+            if (room.armed) return reply(cb, fail("Nupud on juba avatud"));
+            if (!anyoneCanBuzz(room)) {
+                return reply(cb, fail("Kõik on juba vastanud"));
+            }
+
+            armBuzzers(room);
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);
@@ -326,6 +451,8 @@ export function registerHandlers(
                 room.lockedBy = null;
                 room.lockedOut.clear();
                 room.answerRevealed = false;
+                clearDeadline(room);
+                room.armed = false;
                 room.lastActivity = Date.now();
                 reply(cb, OK);
                 return push(room);
@@ -357,14 +484,15 @@ export function registerHandlers(
                     room.tiebreak = null;
                     room.phase = "finished";
                     room.lockedOut.clear();
+                    room.lockedBy = null;
+                    room.answerRevealed = false;
+                    clearDeadline(room);
+                    room.armed = false;
                 } else {
                     // Out of the tiebreaker, but no points change hands: this
                     // settles an order, it does not add to a score.
-                    room.lockedOut.add(contender);
-                    room.phase = "clueOpen";
+                    markWrong(room, contender);
                 }
-                room.lockedBy = null;
-                room.answerRevealed = false;
                 room.lastActivity = Date.now();
                 reply(cb, OK);
                 return push(room);
@@ -386,11 +514,9 @@ export function registerHandlers(
                 room.used.add(found.clue.id);
                 afterClue(room);
             } else {
-                // Wrong answer: the clue stays open and everyone else can still buzz.
-                player.score -= found.clue.value;
-                room.lockedOut.add(player.id);
-                room.lockedBy = null;
-                room.phase = "clueOpen";
+                // Wrong answer: the clue stays open and everyone else can
+                // still buzz, on a fresh window if the board is timed.
+                markWrong(room, player.id);
             }
 
             room.lastActivity = Date.now();
@@ -419,6 +545,9 @@ export function registerHandlers(
                   )
                 : new Set();
             room.phase = "clueOpen";
+            // Re-arming is the point of the button, so the window restarts
+            // rather than the host having to open the buzzers again.
+            rearmBuzzers(room);
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);
@@ -457,6 +586,7 @@ export function registerHandlers(
                     (id) => !contenders.includes(id),
                 ),
             );
+            holdBuzzers(room);
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);
@@ -474,6 +604,8 @@ export function registerHandlers(
             room.lockedBy = null;
             room.lockedOut.clear();
             room.answerRevealed = false;
+            clearDeadline(room);
+            room.armed = false;
 
             if (hasNextRound(room)) {
                 room.round += 1;
@@ -636,6 +768,8 @@ export function registerHandlers(
             room.lockedBy = null;
             room.lockedOut.clear();
             room.answerRevealed = false;
+            clearDeadline(room);
+            room.armed = false;
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);
@@ -664,10 +798,22 @@ export function registerHandlers(
             // `clueOpen` wins and every later one falls out on the phase check --
             // no locking needed, and arrival order at the server decides it.
             if (room.phase !== "clueOpen") return;
+            // Shut on a timed board until the host has finished reading, and
+            // again once the window has run out.
+            if (!room.armed) return;
             if (room.lockedOut.has(player.id)) return;
 
             room.phase = "locked";
             room.lockedBy = player.id;
+            room.armed = false;
+            const timers = room.board.timers;
+            if (timers) {
+                startDeadline(room, "answer", timers.answerSeconds, () =>
+                    markWrong(room, player.id),
+                );
+            } else {
+                clearDeadline(room);
+            }
             room.lastActivity = Date.now();
 
             io.to(roomChannel(room.code)).emit("locked", {

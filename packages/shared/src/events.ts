@@ -83,6 +83,12 @@ export interface ClientToServerEvents {
 
     startGame: (cb: (res: ActionResult) => void) => void;
     openClue: (input: OpenClueInput, cb: (res: ActionResult) => void) => void;
+    /**
+     * Opens the buzzers and starts the window to press one. Timed boards only:
+     * without a clock there is nothing to start, and the buzzers open with the
+     * clue as they always did.
+     */
+    armBuzzers: (cb: (res: ActionResult) => void) => void;
     closeClue: (cb: (res: ActionResult) => void) => void;
     award: (input: AwardInput, cb: (res: ActionResult) => void) => void;
     resetBuzzer: (cb: (res: ActionResult) => void) => void;

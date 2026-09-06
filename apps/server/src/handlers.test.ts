@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { io as connect, type Socket } from "socket.io-client";
-import type { Board, GameState } from "@kuldvillak/shared";
+import type { Board, GameState, TimerSettings } from "@kuldvillak/shared";
 import type { Authenticator } from "./auth";
 import { buildServer, type BuiltServer } from "./index";
 
@@ -35,6 +35,14 @@ interface Client {
     ask: <T = any>(event: string, payload?: unknown) => Promise<T>;
     buzz: () => void;
 }
+
+/**
+ * The host opens the buzzers, which on a timed board is a step of its own: the
+ * clue goes up, the host reads it aloud, and only then can anyone press. The
+ * ready-made board these tests play is timed, so this is the real flow rather
+ * than test ceremony.
+ */
+const arm = (host: Client) => host.ask("armBuzzers");
 
 function open(asUser?: string): Promise<Client> {
     return new Promise((resolve) => {
@@ -161,6 +169,7 @@ describe("room and identity", () => {
 
         // Win a clue so there is a score worth preserving.
         await host.ask("openClue", { clueId });
+        await arm(host);
         p1.buzz();
         await host.until((s) => s.phase === "locked");
         await host.ask("award", { correct: true });
@@ -208,6 +217,7 @@ describe("buzz race", () => {
     it("locks exactly one player when two buzz together", async () => {
         const { host, p1, p2, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await p1.until((s) => s.phase === "clueOpen");
 
         let lockedEvents = 0;
@@ -229,6 +239,7 @@ describe("buzz race", () => {
         await wait(100);
 
         await host.ask("openClue", { clueId });
+        await arm(host);
         const state = await host.until((s) => s.phase === "clueOpen");
         expect(state.lockedBy).toBeNull();
     });
@@ -236,6 +247,7 @@ describe("buzz race", () => {
     it("locks a wrong answerer out but re-arms everyone else", async () => {
         const { host, p1, p2, clueId, value, j1, j2 } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await p1.until((s) => s.phase === "clueOpen");
 
         p1.buzz();
@@ -259,6 +271,7 @@ describe("buzz race", () => {
     it("re-arms the whole table on resetBuzzer", async () => {
         const { host, p1, clueId, j1 } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await p1.until((s) => s.phase === "clueOpen");
 
         p1.buzz();
@@ -287,6 +300,7 @@ describe("host authority", () => {
     it("never sends the answer to players, only to the host", async () => {
         const { host, p1, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
 
         const playerState = await p1.until((s) => s.activeClue !== null);
         const hostState = await host.until((s) => s.activeClue !== null);
@@ -300,6 +314,7 @@ describe("host authority", () => {
     it("will not reopen a clue that has already been played", async () => {
         const { host, p1, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await p1.until((s) => s.phase === "clueOpen");
         await host.ask("closeClue");
         await host.until((s) => s.phase === "board");
@@ -342,6 +357,7 @@ describe("playing an authored board", () => {
         expect(boardState.categories[0]!.clues[0]!.value).toBe(300);
 
         await host.ask("openClue", { clueId: clue.id });
+        await arm(host);
         const open_ = await host.until((s) => s.activeClue !== null);
         expect(open_.activeClue!.question).toBe("Kes kirjutas Kevade?");
         expect(open_.activeClue!.answer).toBe("Kes on Oskar Luts?");
@@ -384,6 +400,7 @@ describe("playing an authored board", () => {
         });
 
         await host.ask("openClue", { clueId: clue.id });
+        await arm(host);
         const state = await host.until((s) => s.activeClue !== null);
         expect(state.activeClue!.question).toBe("original");
     });
@@ -410,6 +427,7 @@ describe("who picks next", () => {
     it("gives the pick to whoever answers correctly", async () => {
         const { host, p2, clueId, j2 } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         p2.buzz();
         await host.until((s) => s.phase === "locked");
         await host.ask("award", { correct: true });
@@ -425,6 +443,7 @@ describe("who picks next", () => {
         expect(host.latest()!.control).toBe(j1.playerId);
 
         await host.ask("openClue", { clueId });
+        await arm(host);
         p2.buzz();
         await host.until((s) => s.phase === "locked");
         await host.ask("award", { correct: false });
@@ -476,6 +495,7 @@ describe("clue ordering", () => {
     it("advances to the next clue once the top one is played", async () => {
         const { host, p1, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         p1.buzz();
         await host.until((s) => s.phase === "locked");
         await host.ask("award", { correct: true });
@@ -496,6 +516,7 @@ describe("clue ordering", () => {
     it("advances when a clue is closed without being answered", async () => {
         const { host, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await host.ask("closeClue");
 
         const state = await host.until((s) => s.phase === "board");
@@ -509,6 +530,7 @@ describe("clue ordering", () => {
         for (let i = 0; i < rows; i++) {
             const category = host.latest()!.categories[0]!;
             await host.ask("openClue", { clueId: category.clues[i]!.id });
+            await arm(host);
             await host.ask("closeClue");
             await host.until((s) => s.phase === "board");
         }
@@ -522,6 +544,7 @@ describe("clue ordering", () => {
         const { host } = await seatedGame();
         const first = host.latest()!.categories[0]!;
         await host.ask("openClue", { clueId: first.clues[0]!.id });
+        await arm(host);
         await host.ask("closeClue");
         await host.until((s) => s.phase === "board");
 
@@ -585,6 +608,7 @@ describe("hosting a second game", () => {
         await host2.ask("openClue", {
             clueId: board.categories[0]!.clues[0]!.id,
         });
+        await arm(host2);
         player.buzz();
 
         const locked = await host2.until((s) => s.phase === "locked");
@@ -601,6 +625,7 @@ describe("revealing the answer", () => {
     it("keeps the answer from players until the host reveals it", async () => {
         const { host, p1, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
 
         const before = await p1.until((s) => s.activeClue !== null);
         expect(before.activeClue!.answer).toBeUndefined();
@@ -616,11 +641,13 @@ describe("revealing the answer", () => {
         const category = host.latest()!.categories[0]!;
 
         await host.ask("openClue", { clueId: category.clues[0]!.id });
+        await arm(host);
         await host.ask("revealAnswer");
         await p1.until((s) => s.answerRevealed);
 
         await host.ask("closeClue");
         await host.ask("openClue", { clueId: category.clues[1]!.id });
+        await arm(host);
 
         const next = await p1.until(
             (s) => s.activeClue?.id === category.clues[1]!.id,
@@ -632,6 +659,7 @@ describe("revealing the answer", () => {
     it("clears the reveal after a correct answer too", async () => {
         const { host, p1, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await host.ask("revealAnswer");
         p1.buzz();
         await host.until((s) => s.phase === "locked");
@@ -644,6 +672,7 @@ describe("revealing the answer", () => {
     it("refuses a reveal from a player socket", async () => {
         const { host, p1, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         expect((await p1.ask("revealAnswer")).ok).toBe(false);
     });
 
@@ -709,6 +738,7 @@ describe("who may host", () => {
         // seatedGame's players are anonymous sockets; prove the whole loop
         // works for them, since requiring a login to buzz would be fatal.
         await host.ask("openClue", { clueId });
+        await arm(host);
 
         const anonymousPlayer = await open();
         const joined = await anonymousPlayer.ask("joinRoom", {
@@ -767,6 +797,7 @@ describe("ending a game", () => {
     it("finishes by itself once the last clue is judged", async () => {
         const { host, player, clueId } = await oneClueGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         player.buzz();
         await host.until((s) => s.phase === "locked");
         await host.ask("award", { correct: true });
@@ -778,6 +809,7 @@ describe("ending a game", () => {
     it("finishes when the last clue is closed unanswered", async () => {
         const { host, clueId } = await oneClueGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await host.ask("closeClue");
         expect((await host.until((s) => s.phase === "finished")).phase).toBe(
             "finished",
@@ -787,6 +819,7 @@ describe("ending a game", () => {
     it("stays on the board while clues remain", async () => {
         const { host, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await host.ask("closeClue");
         const state = await host.until((s) => s.phase === "board");
         expect(state.phase).toBe("board");
@@ -795,6 +828,7 @@ describe("ending a game", () => {
     it("names the player on the highest score", async () => {
         const { host, player, joined, clueId } = await oneClueGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         player.buzz();
         await host.until((s) => s.phase === "locked");
         await host.ask("award", { correct: true });
@@ -821,6 +855,7 @@ describe("ending a game", () => {
     it("lets the host stop early, abandoning the open clue", async () => {
         const { host, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await host.until((s) => s.phase === "clueOpen");
 
         expect((await host.ask("endGame")).ok).toBe(true);
@@ -866,6 +901,7 @@ async function tiedGame() {
 
     // Give Liis a losing score so she is not a contender.
     await host.ask("openClue", { clueId: board.categories[0]!.clues[0]!.id });
+    await arm(host);
     p3.buzz();
     await host.until((s) => s.phase === "locked");
     await host.ask("award", { correct: false });
@@ -885,6 +921,7 @@ describe("breaking a tie", () => {
     it("offers no tiebreaker when the top score is not shared", async () => {
         const { host, p1, clueId } = await seatedGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         p1.buzz();
         await host.until((s) => s.phase === "locked");
         await host.ask("award", { correct: true });
@@ -930,6 +967,7 @@ describe("breaking a tie", () => {
 
         await host.ask("startTiebreak", TIEBREAK);
         await host.until((s) => s.tiebreak);
+        await arm(host);
         p2.buzz();
         await host.until((s) => s.phase === "locked");
         await host.ask("award", { correct: true });
@@ -946,6 +984,7 @@ describe("breaking a tie", () => {
         const { host, p1, p2, j1, j2 } = await tiedGame();
         await host.ask("startTiebreak", TIEBREAK);
         await host.until((s) => s.tiebreak);
+        await arm(host);
 
         p1.buzz();
         await host.until((s) => s.phase === "locked");
@@ -967,6 +1006,7 @@ describe("breaking a tie", () => {
         const { host, p3, j1, j2, j3 } = await tiedGame();
         await host.ask("startTiebreak", TIEBREAK);
         await host.until((s) => s.tiebreak);
+        await arm(host);
 
         p3.buzz();
         await host.ask("resetBuzzer");
@@ -981,6 +1021,7 @@ describe("breaking a tie", () => {
         const { host } = await tiedGame();
         await host.ask("startTiebreak", TIEBREAK);
         await host.until((s) => s.tiebreak);
+        await arm(host);
 
         expect((await host.ask("closeClue")).ok).toBe(true);
         const state = await host.until((s) => s.phase === "finished");
@@ -1049,6 +1090,7 @@ describe("two rounds", () => {
         await host.ask("openClue", {
             clueId: state.categories[0]!.clues[0]!.id,
         });
+        await arm(host);
         await host.ask("closeClue");
 
         const paused = await host.until((s) => s.phase === "roundBreak");
@@ -1062,6 +1104,7 @@ describe("two rounds", () => {
         await host.ask("openClue", {
             clueId: state.categories[0]!.clues[0]!.id,
         });
+        await arm(host);
         await host.ask("closeClue");
         await host.until((s) => s.phase === "roundBreak");
         await host.ask("advanceRound");
@@ -1077,6 +1120,7 @@ describe("two rounds", () => {
         await host.ask("openClue", {
             clueId: state.categories[0]!.clues[0]!.id,
         });
+        await arm(host);
         p1.buzz();
         await host.until((s) => s.phase === "locked");
         await host.ask("award", { correct: false });
@@ -1094,6 +1138,7 @@ describe("two rounds", () => {
         await host.ask("openClue", {
             clueId: state.categories[0]!.clues[0]!.id,
         });
+        await arm(host);
         await host.ask("closeClue");
         await host.until((s) => s.phase === "roundBreak");
         await host.ask("advanceRound");
@@ -1102,6 +1147,7 @@ describe("two rounds", () => {
         await host.ask("openClue", {
             clueId: second.categories[0]!.clues[0]!.id,
         });
+        await arm(host);
         await host.ask("closeClue");
 
         expect((await host.until((s) => s.phase === "finished")).phase).toBe(
@@ -1112,6 +1158,7 @@ describe("two rounds", () => {
     it("finishes straight away on a single-round board", async () => {
         const { host, clueId } = await oneClueGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await host.ask("closeClue");
         expect((await host.until((s) => s.phase === "finished")).phase).toBe(
             "finished",
@@ -1128,6 +1175,7 @@ describe("two rounds", () => {
         await host.ask("openClue", {
             clueId: state.categories[0]!.clues[0]!.id,
         });
+        await arm(host);
         await host.ask("closeClue");
         await host.until((s) => s.phase === "roundBreak");
         expect((await p1.ask("advanceRound")).ok).toBe(false);
@@ -1223,6 +1271,7 @@ async function finalReady(scores: { mari: boolean; jaan: boolean }) {
     const clues = state.categories.map((c) => c.clues[0]!.id);
     for (const [i, who] of [p1, p2].entries()) {
         await host.ask("openClue", { clueId: clues[i]! });
+        await arm(host);
         who.buzz();
         await host.until((s) => s.phase === "locked");
         const correct = i === 0 ? scores.mari : scores.jaan;
@@ -1449,8 +1498,220 @@ describe("the final round", () => {
     it("skips the final entirely on a board without one", async () => {
         const { host, clueId } = await oneClueGame();
         await host.ask("openClue", { clueId });
+        await arm(host);
         await host.ask("closeClue");
         const state = await host.until((s) => s.phase === "finished");
         expect(state.final).toBeNull();
+    });
+});
+
+/**
+ * A game on a board that has a clock, at the shortest durations the format
+ * allows so these tests spend one real second waiting rather than five.
+ */
+async function timedGame(
+    timers: TimerSettings | null = {
+        buzzSeconds: 1,
+        answerSeconds: 1,
+        finalSeconds: 1,
+    },
+) {
+    const created = await server.app.inject({
+        method: "POST",
+        url: "/api/boards",
+        headers: asUserHeaders(HOST_USER),
+        payload: {},
+    });
+    const board = created.json<Board>();
+    await server.app.inject({
+        method: "PUT",
+        url: `/api/boards/${board.id}/timers`,
+        headers: asUserHeaders(HOST_USER),
+        payload: { timers },
+    });
+
+    const host = await open(HOST_USER);
+    const res = await host.ask("createRoom", { boardId: board.id });
+    const code: string = res.code;
+    const p1 = await open();
+    const j1 = await p1.ask("joinRoom", { code, name: "Mari" });
+    const p2 = await open();
+    const j2 = await p2.ask("joinRoom", { code, name: "Jaan" });
+    await host.ask("startGame");
+
+    const state = await host.until((s) => s.phase === "board");
+    const clue = state.categories[0]!.clues[0]!;
+    return { host, p1, p2, j1, j2, clueId: clue.id, value: clue.value };
+}
+
+describe("the clue clock", () => {
+    it("holds the buzzers shut until the host has read the clue", async () => {
+        const { host, p1, clueId } = await timedGame();
+        await host.ask("openClue", { clueId });
+
+        const held = await host.until((s) => s.phase === "clueOpen");
+        expect(held.armed).toBe(false);
+        expect(held.timer).toBeNull();
+
+        // A press before the host is ready must not take the lock, or a long
+        // clue would be a race to guess when the reading ends.
+        p1.buzz();
+        await wait(100);
+        expect(host.latest()!.lockedBy).toBeNull();
+
+        await arm(host);
+        const armed = await host.until((s) => s.armed);
+        expect(armed.timer?.kind).toBe("buzz");
+
+        p1.buzz();
+        const locked = await host.until((s) => s.phase === "locked");
+        expect(locked.lockedBy).toBeTruthy();
+    });
+
+    it("opens them with the clue when the board has no clock", async () => {
+        const { host, p1, clueId } = await timedGame(null);
+        await host.ask("openClue", { clueId });
+
+        const state = await host.until((s) => s.phase === "clueOpen");
+        expect(state.armed).toBe(true);
+        expect(state.timer).toBeNull();
+
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+    });
+
+    it("counts down to answer, not to buzz, once someone has the lock", async () => {
+        const { host, p1, clueId } = await timedGame();
+        await host.ask("openClue", { clueId });
+        await arm(host);
+        await host.until((s) => s.armed);
+
+        p1.buzz();
+        const locked = await host.until((s) => s.phase === "locked");
+        expect(locked.timer?.kind).toBe("answer");
+        expect(locked.armed).toBe(false);
+    });
+
+    it("closes the buzzers when nobody rings in, and leaves the clue alone", async () => {
+        const { host, clueId, j1 } = await timedGame();
+        await host.ask("openClue", { clueId });
+        await arm(host);
+        await host.until((s) => s.armed);
+
+        const expired = await host.until((s) => !s.armed);
+        expect(expired.phase).toBe("clueOpen");
+        expect(expired.timer).toBeNull();
+        // Nobody answered, so nobody pays: what happens to the clue is the
+        // host's call, not the clock's.
+        expect(expired.players.find((p) => p.id === j1.playerId)!.score).toBe(
+            0,
+        );
+        expect(expired.lockedOut).toEqual([]);
+    });
+
+    it("treats running out of answer time as a wrong answer", async () => {
+        const { host, p1, j1, clueId, value } = await timedGame();
+        await host.ask("openClue", { clueId });
+        await arm(host);
+        await host.until((s) => s.armed);
+
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+
+        // Buzzing and saying nothing must cost the same as being wrong, or it
+        // would be the strongest move on the board.
+        const after = await host.until((s) => s.phase === "clueOpen");
+        expect(after.players.find((p) => p.id === j1.playerId)!.score).toBe(
+            -value,
+        );
+        expect(after.lockedOut).toContain(j1.playerId);
+    });
+
+    it("gives the rest of the table a fresh window after a wrong answer", async () => {
+        const { host, p1, p2, j1, clueId } = await timedGame();
+        await host.ask("openClue", { clueId });
+        await arm(host);
+        await host.until((s) => s.armed);
+
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: false });
+
+        // Re-arming is automatic here: the clue has already been read, so
+        // making the host open the buzzers again would only add a step.
+        const rearmed = await host.until(
+            (s) => s.phase === "clueOpen" && s.armed,
+        );
+        expect(rearmed.timer?.kind).toBe("buzz");
+        expect(rearmed.lockedOut).toContain(j1.playerId);
+
+        p2.buzz();
+        await host.until((s) => s.phase === "locked");
+    });
+
+    it("shuts the buzzers rather than counting down for nobody", async () => {
+        const { host, p1, p2, clueId } = await timedGame();
+        await host.ask("openClue", { clueId });
+        await arm(host);
+        await host.until((s) => s.armed);
+
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: false });
+        await host.until((s) => s.armed);
+
+        p2.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: false });
+
+        // Everyone is locked out, so a window would tick down to nothing.
+        const state = await host.until((s) => s.phase === "clueOpen");
+        expect(state.armed).toBe(false);
+        expect(state.timer).toBeNull();
+    });
+
+    it("reports what is left rather than when the window ends", async () => {
+        const { host, clueId } = await timedGame({
+            buzzSeconds: 30,
+            answerSeconds: 30,
+            finalSeconds: 30,
+        });
+        await host.ask("openClue", { clueId });
+        await arm(host);
+
+        // A remaining duration needs no agreement about the clock, which a
+        // phone with a badly set one would never reach.
+        const state = await host.until((s) => s.armed);
+        expect(state.timer!.totalMs).toBe(30_000);
+        expect(state.timer!.remainingMs).toBeGreaterThan(28_000);
+        expect(state.timer!.remainingMs).toBeLessThanOrEqual(30_000);
+    });
+
+    it("restarts the window when the host resets the buzzers", async () => {
+        const { host, clueId } = await timedGame();
+        await host.ask("openClue", { clueId });
+        await arm(host);
+        await host.until((s) => s.armed);
+        await host.until((s) => !s.armed);
+
+        await host.ask("resetBuzzer");
+        const reset = await host.until((s) => s.armed);
+        expect(reset.timer?.kind).toBe("buzz");
+    });
+
+    it("stops the clock when the clue closes", async () => {
+        const { host, clueId } = await timedGame({
+            buzzSeconds: 30,
+            answerSeconds: 30,
+            finalSeconds: 30,
+        });
+        await host.ask("openClue", { clueId });
+        await arm(host);
+        await host.until((s) => s.armed);
+
+        await host.ask("closeClue");
+        const board = await host.until((s) => s.phase === "board");
+        expect(board.timer).toBeNull();
+        expect(board.armed).toBe(false);
     });
 });

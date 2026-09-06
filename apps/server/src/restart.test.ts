@@ -54,6 +54,10 @@ afterEach(async () => {
     rmSync(dir, { recursive: true, force: true });
 });
 
+/** The host opens the buzzers; on a timed board that is a step of its own. */
+const arm = (host: { ask: (event: string) => Promise<unknown> }) =>
+    host.ask("armBuzzers");
+
 function open(asUser?: string): Promise<{
     socket: Socket;
     ask: <T = any>(event: string, payload?: unknown) => Promise<T>;
@@ -125,6 +129,7 @@ async function gameInProgress() {
     const clueId = board.categories[0]!.clues[0]!.id;
 
     await host.ask("openClue", { clueId });
+    await arm(host);
     player.buzz();
     await host.until((s) => s.phase === "locked");
     await host.ask("award", { correct: true });
@@ -192,6 +197,7 @@ describe("surviving a restart", () => {
         await host.ask("openClue", {
             clueId: board.categories[0]!.clues[0]!.id,
         });
+        await arm(host);
         player.buzz();
         await host.until((s) => s.phase === "locked");
 
@@ -209,6 +215,40 @@ describe("surviving a restart", () => {
         // open so the room keeps its place.
         expect(state.phase).toBe("clueOpen");
         expect(state.lockedBy).toBeNull();
+        expect(state.activeClue).not.toBeNull();
+    });
+
+    it("comes back with the buzzers shut rather than mid-countdown", async () => {
+        const host = await open(HOST_USER);
+        const created = await host.ask("createRoom", {
+            boardId: server.demoBoardId,
+        });
+        const player = await open();
+        await player.ask("joinRoom", { code: created.code, name: "Mari" });
+        await host.ask("startGame");
+        const board = await host.until((s) => s.phase === "board");
+
+        await host.ask("openClue", {
+            clueId: board.categories[0]!.clues[0]!.id,
+        });
+        await arm(host);
+        await host.until((s) => s.armed);
+
+        await restart();
+
+        const back = await open(HOST_USER);
+        await back.ask("hostRejoin", {
+            code: created.code,
+            hostToken: created.hostToken,
+        });
+        const state = await back.until((s) => s.code === created.code);
+
+        // Everyone was disconnected while the process was down, so what was
+        // left of the window is not time anybody actually had. The host reads
+        // the clue again and opens the buzzers again.
+        expect(state.phase).toBe("clueOpen");
+        expect(state.armed).toBe(false);
+        expect(state.timer).toBeNull();
         expect(state.activeClue).not.toBeNull();
     });
 
