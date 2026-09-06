@@ -339,7 +339,6 @@ Vite rejects requests with an unrecognised `Host` header, so `.ts.net` is listed
 
 Rules still to come, each independently optional where noted:
 
-- A tiebreaker clue when the top score is shared
 - A second round with doubled values (optional per board)
 - A final wagering round (optional per board)
 - Clue and answer timers
