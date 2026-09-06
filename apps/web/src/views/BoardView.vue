@@ -134,6 +134,87 @@ watch(
                 </ul>
             </section>
 
+            <!-- The final round, as the room sees it. -->
+            <section
+                v-else-if="game.inFinal"
+                class="m-auto w-full max-w-5xl text-center"
+            >
+                <p class="text-2xl tracking-widest text-white/40 uppercase">
+                    Finaal — {{ game.final?.category }}
+                </p>
+
+                <p
+                    v-if="game.final?.question"
+                    class="mt-10 text-6xl leading-tight font-bold"
+                >
+                    {{ game.final.question }}
+                </p>
+                <p v-else class="mt-16 text-4xl text-white/50">
+                    Panuseid tehakse…
+                </p>
+
+                <!-- Waiting on people is the tension; show who is still out. -->
+                <ul
+                    v-if="!game.final?.revealing && !game.final?.results.length"
+                    class="mt-14 flex flex-wrap justify-center gap-4"
+                >
+                    <li
+                        v-for="id in game.final?.participants ?? []"
+                        :key="id"
+                        class="rounded-xl px-6 py-3 text-2xl font-bold"
+                        :class="
+                            (
+                                game.state.phase === 'finalWager'
+                                    ? game.final?.submittedWager.includes(id)
+                                    : game.final?.submittedAnswer.includes(id)
+                            )
+                                ? 'bg-villak-gold text-villak-ink'
+                                : 'bg-white/10 text-white/50'
+                        "
+                    >
+                        {{ game.nameOf(id) }}
+                    </li>
+                </ul>
+
+                <div
+                    v-if="game.final?.revealing"
+                    class="mt-14 rounded-3xl bg-villak-gold px-12 py-8 text-villak-ink"
+                >
+                    <p class="text-4xl font-black">
+                        {{ game.nameOf(game.final.revealing) }}
+                    </p>
+                    <p class="mt-4 text-5xl font-bold">
+                        {{ game.final.revealingAnswer || "—" }}
+                    </p>
+                    <p class="mt-4 text-3xl font-black">
+                        {{ game.final.revealingWager }}
+                    </p>
+                </div>
+
+                <ul v-if="game.final?.results.length" class="mt-10 space-y-3">
+                    <li
+                        v-for="result in game.final.results"
+                        :key="result.playerId"
+                        class="flex items-center gap-6 rounded-2xl bg-villak-deep px-8 py-4 text-3xl"
+                    >
+                        <span class="flex-1 text-left font-bold">
+                            {{ game.nameOf(result.playerId) }}
+                        </span>
+                        <span class="text-white/60">{{ result.answer }}</span>
+                        <span
+                            class="font-black"
+                            :class="
+                                result.correct
+                                    ? 'text-emerald-400'
+                                    : 'text-red-400'
+                            "
+                        >
+                            {{ result.correct ? "+" : "−" }}{{ result.wager }}
+                        </span>
+                    </li>
+                </ul>
+            </section>
+
             <!-- A pause between rounds, so the room can read the scores. -->
             <section
                 v-else-if="game.atRoundBreak"

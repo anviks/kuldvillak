@@ -190,6 +190,18 @@ migrated without it.
   If the holder's seat finally expires the pick passes on, so the board is
   never left without a picker. The host can open any clue regardless -- the
   badge exists to save the host remembering, not to argue with the table.
+- **A board may end with a wagering round, and need not.** A row in the finals
+  table is what gives a board one, so absence is how it stays optional. Only
+  players with a positive score take part; wagers are capped at a player's own
+  score, enforced server side. The category is shown before wagering and the
+  question only afterwards, or wagers would be placed knowing the clue. Answers
+  are revealed lowest score first, so the leader is last. A missing wager
+  counts as zero, so one absent phone cannot stall the round.
+- **Snapshots belong to a viewer, not a kind of viewer.** Every player used to
+  see the same state; a final-round wager and answer belong to one person until
+  revealed, so each player gets their own copy and attached screens get a public
+  one. Revealing is the moment those stop being private -- the host cannot
+  judge an answer it cannot see.
 - **A game ends when the last clue is judged.** The room moves to `finished`
   by itself, and both paths that consume a clue go through one function, so
   they cannot disagree about when that is. The host can also stop early, which
@@ -353,6 +365,5 @@ Vite rejects requests with an unrecognised `Host` header, so `.ts.net` is listed
 
 Rules still to come, each independently optional where noted:
 
-- A final wagering round (optional per board)
 - Clue and answer timers
 - Optional RTT-compensated buzz timing for players on uneven connections

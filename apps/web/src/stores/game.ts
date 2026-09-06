@@ -74,6 +74,16 @@ export const useGameStore = defineStore("game", () => {
             : null,
     );
 
+    const final = computed(() => state.value?.final ?? null);
+    /** True through every stage of the final round. */
+    const inFinal = computed(() =>
+        ["finalWager", "finalClue", "finalReveal"].includes(
+            state.value?.phase ?? "",
+        ),
+    );
+    const nameOf = (playerId: string) =>
+        state.value?.players.find((p) => p.id === playerId)?.name ?? "?";
+
     function reset() {
         state.value = null;
         lastBuzz.value = null;
@@ -97,6 +107,9 @@ export const useGameStore = defineStore("game", () => {
         finished,
         atRoundBreak,
         roundLabel,
+        final,
+        inFinal,
+        nameOf,
         reset,
         setError,
     };

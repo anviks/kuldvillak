@@ -4,7 +4,14 @@ import { useWakeLock } from "@vueuse/core";
 import { MAX_NAME_LENGTH } from "@kuldvillak/shared";
 import { useGameStore } from "../stores/game";
 import { clearIdentity, loadIdentity, saveIdentity } from "../identity";
-import { buzz, joinRoom, rejoin, socket } from "../socket";
+import {
+    buzz,
+    joinRoom,
+    rejoin,
+    socket,
+    submitFinalAnswer,
+    submitWager,
+} from "../socket";
 import { createTapDetector } from "../composables/tap";
 
 const props = defineProps<{ code: string }>();
@@ -99,6 +106,30 @@ const tap = createTapDetector({
     },
 });
 onBeforeUnmount(tap.cancel);
+
+/*
+ * The final round replaces the buzzer with a form: a wager first, knowing only
+ * the category, then a written answer.
+ */
+const playsFinal = computed(
+    () =>
+        !!playerId.value && !!game.final?.participants.includes(playerId.value),
+);
+const wagerInput = ref("");
+const answerInput = ref("");
+const finalProblem = ref<string | null>(null);
+
+async function sendWager() {
+    const amount = Number(wagerInput.value);
+    if (!Number.isInteger(amount) || amount < 0) return;
+    const res = await submitWager(amount);
+    finalProblem.value = res.ok ? null : res.error;
+}
+
+async function sendAnswer() {
+    const res = await submitFinalAnswer(answerInput.value);
+    finalProblem.value = res.ok ? null : res.error;
+}
 </script>
 
 <template>
@@ -154,12 +185,81 @@ onBeforeUnmount(tap.cancel);
                 </span>
             </header>
 
+            <!-- The final round: a form, not a buzzer. -->
+            <section
+                v-if="game.inFinal"
+                class="flex flex-1 flex-col justify-center gap-4 p-5"
+            >
+                <p
+                    v-if="!playsFinal"
+                    class="text-center text-2xl font-bold text-white/50"
+                >
+                    Sa ei osale finaalis — sinu punktid jäävad samaks
+                </p>
+
+                <template v-else-if="game.state?.phase === 'finalWager'">
+                    <p class="text-sm tracking-widest text-white/50 uppercase">
+                        {{ game.final?.category }}
+                    </p>
+                    <p class="text-lg text-white/70">
+                        Kui palju paned mängu? Kuni {{ me?.score ?? 0 }}.
+                    </p>
+                    <input
+                        v-model="wagerInput"
+                        type="number"
+                        inputmode="numeric"
+                        min="0"
+                        :max="me?.score ?? 0"
+                        class="w-full rounded-2xl bg-white/10 px-5 py-5 text-center text-4xl font-black focus:outline-none"
+                    />
+                    <button
+                        class="tap rounded-2xl bg-villak-gold px-6 py-5 text-2xl font-black text-villak-ink"
+                        @click="sendWager"
+                    >
+                        {{
+                            game.final?.myWager !== null
+                                ? `Panus: ${game.final?.myWager} — muuda`
+                                : "Kinnita panus"
+                        }}
+                    </button>
+                </template>
+
+                <template v-else-if="game.state?.phase === 'finalClue'">
+                    <p class="text-xl font-bold">{{ game.final?.question }}</p>
+                    <input
+                        v-model="answerInput"
+                        placeholder="Sinu vastus"
+                        class="w-full rounded-2xl bg-white/10 px-5 py-5 text-center text-2xl font-bold placeholder:text-white/25 focus:outline-none"
+                        @keyup.enter="sendAnswer"
+                    />
+                    <button
+                        class="tap rounded-2xl bg-villak-gold px-6 py-5 text-2xl font-black text-villak-ink"
+                        @click="sendAnswer"
+                    >
+                        {{
+                            game.final?.myAnswer !== null
+                                ? "Vastus saadetud — muuda"
+                                : "Saada vastus"
+                        }}
+                    </button>
+                </template>
+
+                <p v-else class="text-center text-3xl font-black">
+                    Vastuseid näidatakse…
+                </p>
+
+                <p v-if="finalProblem" class="text-center text-sm text-red-400">
+                    {{ finalProblem }}
+                </p>
+            </section>
+
             <!--
                 Not a plain click: click fires after the whole gesture, and on
                 touch it arrives late enough to lose a race decided by arrival
                 order at the server. See createTapDetector.
             -->
             <button
+                v-if="!game.inFinal"
                 class="buzz m-5 flex flex-1 flex-col items-center justify-center rounded-[2.5rem] text-center transition-transform duration-75"
                 :class="{
                     'bg-villak-gold text-villak-ink active:scale-[0.97]': armed,

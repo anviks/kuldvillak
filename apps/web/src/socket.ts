@@ -73,6 +73,23 @@ export const startTiebreak = (
         socket.emit("startTiebreak", { question, answer }, resolve),
     );
 
+export const submitWager = (amount: number): Promise<ActionResult> =>
+    new Promise((resolve) => socket.emit("submitWager", { amount }, resolve));
+
+export const submitFinalAnswer = (text: string): Promise<ActionResult> =>
+    new Promise((resolve) =>
+        socket.emit("submitFinalAnswer", { text }, resolve),
+    );
+
+export const openFinalClue = (): Promise<ActionResult> =>
+    new Promise((resolve) => socket.emit("openFinalClue", resolve));
+
+export const revealNextFinal = (): Promise<ActionResult> =>
+    new Promise((resolve) => socket.emit("revealNextFinal", resolve));
+
+export const judgeFinal = (correct: boolean): Promise<ActionResult> =>
+    new Promise((resolve) => socket.emit("judgeFinal", { correct }, resolve));
+
 export const advanceRound = (): Promise<ActionResult> =>
     new Promise((resolve) => socket.emit("advanceRound", resolve));
 

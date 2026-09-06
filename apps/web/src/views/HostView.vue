@@ -7,6 +7,9 @@ import { loadHostToken } from "../identity";
 import {
     advanceRound,
     award,
+    judgeFinal,
+    openFinalClue,
+    revealNextFinal,
     closeClue,
     endGame,
     hostRejoin,
@@ -146,6 +149,91 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                 </button>
             </section>
 
+            <!-- The final round, stepped along by the host. -->
+            <section v-else-if="game.inFinal" class="space-y-4">
+                <div class="rounded-2xl bg-villak-deep p-6">
+                    <p class="text-sm tracking-widest text-white/40 uppercase">
+                        Finaal — {{ game.final?.category }}
+                    </p>
+                    <p
+                        v-if="game.final?.question"
+                        class="mt-3 text-2xl font-bold"
+                    >
+                        {{ game.final.question }}
+                    </p>
+                    <p
+                        v-if="game.final?.answer"
+                        class="mt-4 rounded-lg bg-villak-gold/15 px-4 py-3 text-xl text-villak-gold"
+                    >
+                        {{ game.final.answer }}
+                    </p>
+                </div>
+
+                <ul class="space-y-2">
+                    <li
+                        v-for="id in game.final?.participants ?? []"
+                        :key="id"
+                        class="flex items-center gap-3 rounded-xl bg-white/5 px-4 py-3"
+                    >
+                        <span class="flex-1 font-semibold">
+                            {{ game.nameOf(id) }}
+                        </span>
+                        <span class="text-sm text-white/40">
+                            {{
+                                game.final?.submittedAnswer.includes(id)
+                                    ? "vastanud"
+                                    : game.final?.submittedWager.includes(id)
+                                      ? "panustanud"
+                                      : "ootab"
+                            }}
+                        </span>
+                    </li>
+                </ul>
+
+                <button
+                    v-if="game.state.phase === 'finalWager'"
+                    class="tap rounded-xl bg-villak-gold px-6 py-3 font-bold text-villak-ink"
+                    @click="run(openFinalClue)"
+                >
+                    Ava küsimus
+                </button>
+
+                <button
+                    v-else-if="game.state.phase === 'finalClue'"
+                    class="tap rounded-xl bg-villak-gold px-6 py-3 font-bold text-villak-ink"
+                    @click="run(revealNextFinal)"
+                >
+                    Näita järgmist vastust
+                </button>
+
+                <div
+                    v-else-if="game.final?.revealing"
+                    class="space-y-3 rounded-2xl bg-villak-gold px-6 py-5 text-villak-ink"
+                >
+                    <p class="text-2xl font-black">
+                        {{ game.nameOf(game.final.revealing) }} — panus
+                        {{ game.final.revealingWager }}
+                    </p>
+                    <p class="text-xl">
+                        {{ game.final.revealingAnswer || "(vastus puudub)" }}
+                    </p>
+                    <div class="flex gap-3">
+                        <button
+                            class="tap rounded-xl bg-emerald-600 px-6 py-3 font-bold text-white"
+                            @click="run(() => judgeFinal(true))"
+                        >
+                            Õige
+                        </button>
+                        <button
+                            class="tap rounded-xl bg-red-600 px-6 py-3 font-bold text-white"
+                            @click="run(() => judgeFinal(false))"
+                        >
+                            Vale
+                        </button>
+                    </div>
+                </div>
+            </section>
+
             <!-- Between rounds: scores, then the host moves it on. -->
             <section
                 v-else-if="game.atRoundBreak"
@@ -175,7 +263,11 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                     class="tap rounded-xl bg-villak-gold px-6 py-3 font-bold text-villak-ink"
                     @click="run(advanceRound)"
                 >
-                    Alusta {{ game.state.round + 2 }}. vooru
+                    {{
+                        game.state.round + 1 < game.state.roundCount
+                            ? `Alusta ${game.state.round + 2}. vooru`
+                            : "Alusta finaali"
+                    }}
                 </button>
             </section>
 
