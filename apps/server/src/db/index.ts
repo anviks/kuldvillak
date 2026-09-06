@@ -48,7 +48,7 @@ CREATE INDEX IF NOT EXISTS clues_category_idx ON clues (category_id, position);
  * samples rather than orphans -- hostable by anyone signed in, editable by
  * nobody. No board is ever deleted by a migration.
  */
-function migrate(sqlite: DatabaseType): void {
+function migrate(sqlite: DatabaseType, initialOwnerEmail?: string): void {
     const columns = sqlite.prepare("PRAGMA table_info(boards)").all() as {
         name: string;
     }[];
@@ -59,16 +59,21 @@ function migrate(sqlite: DatabaseType): void {
     }
 
     if (names.has("edit_token")) {
-        const initialOwner = process.env.INITIAL_OWNER_EMAIL;
-        if (initialOwner) {
-            sqlite
-                .prepare(
-                    "UPDATE boards SET owner_id = ? WHERE owner_id IS NULL AND id != ?",
-                )
-                .run(initialOwner, DEMO_BOARD_ID);
-        }
         // Unlisted edit links are gone; ownership replaced them entirely.
         sqlite.exec("ALTER TABLE boards DROP COLUMN edit_token");
+    }
+
+    // Claiming is deliberately NOT tied to the presence of the old column.
+    // Gating it that way made it a one-shot: a database migrated before the
+    // variable was set could never be repaired, because the trigger had
+    // already been consumed. Idempotent, so setting the variable later still
+    // recovers orphaned boards.
+    if (initialOwnerEmail) {
+        sqlite
+            .prepare(
+                "UPDATE boards SET owner_id = ? WHERE owner_id IS NULL AND id != ?",
+            )
+            .run(initialOwnerEmail, DEMO_BOARD_ID);
     }
 
     // Indexed here rather than in the DDL: on an existing database the column
@@ -78,7 +83,10 @@ function migrate(sqlite: DatabaseType): void {
     );
 }
 
-export function createDb(path: string) {
+export function createDb(
+    path: string,
+    opts: { initialOwnerEmail?: string } = {},
+) {
     if (path !== ":memory:") {
         const dir = dirname(path);
         if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
@@ -91,7 +99,7 @@ export function createDb(path: string) {
     // WAL survives an unclean shutdown far better and allows concurrent reads.
     if (path !== ":memory:") sqlite.pragma("journal_mode = WAL");
     sqlite.exec(DDL);
-    migrate(sqlite);
+    migrate(sqlite, opts.initialOwnerEmail);
 
     return { db: drizzle(sqlite, { schema }), sqlite };
 }

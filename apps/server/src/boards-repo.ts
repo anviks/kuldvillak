@@ -387,25 +387,46 @@ export function updateClue(
     return true;
 }
 
-/**
- * Seeds the placeholder board on first run so a fresh clone is immediately
- * playable, and so the socket tests have real content to work with.
- */
-export function ensureDemoBoard(db: Db): string {
-    const existing = db
-        .select({ id: boards.id })
-        .from(boards)
-        .where(eq(boards.id, DEMO_BOARD_ID))
-        .get();
-    if (existing) return existing.id;
+export function getBoardSummary(db: Db, boardId: string): BoardSummary | null {
+    const row = db.select().from(boards).where(eq(boards.id, boardId)).get();
+    if (!row) return null;
 
+    const count = db
+        .select({ id: categories.id })
+        .from(categories)
+        .where(eq(categories.boardId, boardId))
+        .all().length;
+
+    return {
+        id: row.id,
+        title: row.title,
+        categoryCount: count,
+        updatedAt: row.updatedAt,
+    };
+}
+
+/**
+ * Installs the ready-made board, so the app is playable before anyone has
+ * written a question.
+ *
+ * Replaced wholesale on every start rather than only created when missing:
+ * otherwise an improved fixture would never reach a database that already
+ * holds an older copy. Safe to do while games are running, because a room
+ * snapshots its board when it is created.
+ *
+ * It stays ownerless, which is what makes it hostable by anyone signed in and
+ * editable by nobody -- including by whoever deploys it.
+ */
+export function reseedSampleBoard(db: Db): string {
     const now = Date.now();
+
     db.transaction((tx) => {
+        // Categories and clues go with it, via ON DELETE CASCADE.
+        tx.delete(boards).where(eq(boards.id, DEMO_BOARD_ID)).run();
         tx.insert(boards)
             .values({
                 id: DEMO_BOARD_ID,
                 title: PLACEHOLDER_BOARD.title,
-                // Ownerless on purpose: a public sample anyone can host.
                 ownerId: null,
                 createdAt: now,
                 updatedAt: now,

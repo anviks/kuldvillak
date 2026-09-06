@@ -5,13 +5,14 @@ import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { Server } from "socket.io";
 import type { DefaultEventsMap } from "socket.io";
+import { DEMO_BOARD_ID } from "@kuldvillak/shared";
 import type {
     ClientToServerEvents,
     ServerToClientEvents,
 } from "@kuldvillak/shared";
 import { cloudflareAccessAuth, devAuth, type Authenticator } from "./auth";
 import { createDb } from "./db";
-import { ensureDemoBoard, getBoard, getBoardOwner } from "./boards-repo";
+import { getBoard, getBoardOwner, reseedSampleBoard } from "./boards-repo";
 import { registerBoardRoutes } from "./routes/boards";
 import { registerHandlers, type SocketData } from "./handlers";
 import { RoomRegistry } from "./rooms";
@@ -64,14 +65,20 @@ export async function buildServer(
         databasePath?: string;
         /** Injected by tests so identities can be controlled directly. */
         authenticator?: Authenticator;
+        /** Claims ownerless boards on start; see the migration notes. */
+        initialOwnerEmail?: string;
     } = {},
 ): Promise<BuiltServer> {
     const app = Fastify({ logger: opts.logger ?? false });
     const registry = new RoomRegistry();
     const { db, sqlite } = createDb(
         opts.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DB_PATH,
+        {
+            initialOwnerEmail:
+                opts.initialOwnerEmail ?? process.env.INITIAL_OWNER_EMAIL,
+        },
     );
-    const demoBoardId = ensureDemoBoard(db);
+    const demoBoardId = reseedSampleBoard(db);
     const auth = opts.authenticator ?? resolveAuthenticator();
 
     app.get("/health", async () => ({ ok: true, rooms: registry.size }));
@@ -119,8 +126,10 @@ export async function buildServer(
     registerHandlers(io, registry, (boardId, email) => {
         const owner = getBoardOwner(db, boardId);
         if (!owner) return null;
-        // Your own board, or the ownerless public sample.
-        if (owner.ownerId !== null && owner.ownerId !== email) return null;
+        // Your own board, or the sample specifically -- an orphaned board is
+        // not up for grabs.
+        const allowed = owner.ownerId === email || boardId === DEMO_BOARD_ID;
+        if (!allowed) return null;
         return getBoard(db, boardId);
     });
     registry.startSweeper();

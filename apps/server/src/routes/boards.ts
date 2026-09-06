@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
+    DEMO_BOARD_ID,
     CreateBoardInput,
     UpdateBoardInput,
     UpdateCategoryInput,
@@ -63,6 +64,22 @@ export function registerBoardRoutes(
         return reply.send({ email: identity.email });
     });
 
+    /**
+     * The ready-made board. Separate from /api/boards because it belongs to
+     * nobody and so appears in no one's list, but every signed-in user can
+     * play it.
+     */
+    app.get("/api/sample", async (request, reply) => {
+        const identity = await requireUser(request, reply);
+        if (!identity) return;
+
+        const summary = repo.getBoardSummary(db, DEMO_BOARD_ID);
+        if (!summary) {
+            return reply.code(404).send({ error: "Näidistabelit ei leitud" });
+        }
+        return reply.send(summary);
+    });
+
     app.get("/api/boards", async (request, reply) => {
         const identity = await requireUser(request, reply);
         if (!identity) return;
@@ -91,10 +108,13 @@ export function registerBoardRoutes(
             if (!identity) return;
 
             const owner = repo.getBoardOwner(db, request.params.boardId);
-            // Readable by its owner, or by anyone if it is the public sample.
+            // Readable by its owner, or by anyone if it is *the* sample.
+            // Deliberately not "any ownerless board": a board orphaned by a
+            // bad migration must not silently become world-readable.
             const visible =
                 owner &&
-                (owner.ownerId === identity.email || owner.ownerId === null);
+                (owner.ownerId === identity.email ||
+                    request.params.boardId === DEMO_BOARD_ID);
             if (!visible) {
                 return reply.code(404).send({ error: "Tabelit ei leitud" });
             }
