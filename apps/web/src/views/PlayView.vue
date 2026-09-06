@@ -88,9 +88,8 @@ async function join() {
 }
 
 /**
- * Contact alone says nothing: the same first frame begins a tap, a scroll drag
- * and a pinch. The detector waits just long enough to tell them apart, while
- * still firing on a press that is held rather than released.
+ * Fires on release, like any native button: contact alone says nothing, and
+ * waiting to lift means a press can still be reconsidered by sliding away.
  */
 const tap = createTapDetector({
     onTap: () => {

@@ -163,11 +163,11 @@ migrated without it.
   opened clue is spoiled and cannot be un-seen.
 - **A buzz is a tap, not a contact.** Firing on `pointerdown` treats the first
   frame of a scroll drag or a pinch as a press, because at that instant the
-  three are indistinguishable. Firing on release instead would register a
-  slammed-and-held buzzer only when the player finally let go. So a press fires
-  at whichever comes first -- release, or a short hold -- and is abandoned if it
-  travels too far or gains a second finger. `createTapDetector` owns that, and
-  is tested without a DOM.
+  three are indistinguishable. It fires on release instead, like any native
+  button, and is abandoned if the finger travels too far, gains a second
+  pointer, or leaves the button -- so a press stays reconsiderable right up to
+  the moment it lifts. `createTapDetector` owns that, and is tested without a
+  DOM.
 - **Answers reach players only when the host reveals them.** The host socket
   always carries the answer, since judging needs it; everyone else gets the
   same state with `answer` stripped until the host pushes it to the tabloo --
