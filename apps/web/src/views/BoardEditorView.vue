@@ -34,6 +34,7 @@ const {
 } = useAutosave();
 /** Load and host failures; save failures live on the autosave state. */
 const problem = ref<string | null>(null);
+const signedOut = ref(false);
 const selected = ref<{ category: number; row: number } | null>(null);
 /** Which round is being edited; the board holds one or two. */
 const round = ref(0);
@@ -76,10 +77,13 @@ onMounted(async () => {
     try {
         board.value = await api.fetchBoard(props.id);
     } catch (error) {
-        problem.value =
-            error instanceof api.ApiError && error.isUnauthenticated
-                ? "Sessioon aegunud — laadi leht uuesti"
-                : "Tabelit ei leitud";
+        // A session that expired mid-edit should offer the way back in, not
+        // just say what went wrong.
+        signedOut.value =
+            error instanceof api.ApiError && error.isUnauthenticated;
+        problem.value = signedOut.value
+            ? "Sessioon aegunud."
+            : "Tabelit ei leitud";
     }
 });
 
@@ -200,6 +204,13 @@ async function host() {
             class="mb-4 rounded-lg bg-red-500/15 px-4 py-3 text-red-300"
         >
             {{ problem || saveProblem }}
+            <a
+                v-if="signedOut"
+                :href="api.signInUrl()"
+                class="font-bold text-villak-gold underline"
+            >
+                Logi uuesti sisse
+            </a>
         </p>
 
         <div v-if="!board" class="py-20 text-center text-white/40">Laadin…</div>

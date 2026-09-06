@@ -14,7 +14,7 @@ export class ApiError extends Error {
         super(message);
     }
 
-    /** Signed out, or the Access session expired mid-visit. */
+    /** Signed out, or the session expired mid-visit. */
     get isUnauthenticated(): boolean {
         return this.status === 401;
     }
@@ -55,6 +55,17 @@ async function request<T>(
 }
 
 export const fetchMe = () => request<Me>("GET", "/api/me");
+
+export const logout = () => request<void>("POST", "/api/auth/logout");
+
+/**
+ * Sign-in is a full page navigation, not a fetch: it ends at the identity
+ * provider and comes back as a redirect, neither of which XHR can follow on
+ * the app's behalf.
+ */
+export function signInUrl(returnTo: string = location.pathname): string {
+    return `/api/auth/login?redirect=${encodeURIComponent(returnTo)}`;
+}
 
 export const listBoards = () => request<BoardSummary[]>("GET", "/api/boards");
 

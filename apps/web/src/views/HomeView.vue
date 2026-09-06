@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import {
     normalizeRoomCode,
     ROOM_CODE_LENGTH,
@@ -11,6 +11,7 @@ import { createRoom } from "../socket";
 import { saveHostToken } from "../identity";
 
 const router = useRouter();
+const route = useRoute();
 const code = ref("");
 const busy = ref(false);
 const error = ref<string | null>(null);
@@ -44,6 +45,37 @@ async function load() {
         handle(e, "Tabelite laadimine ebaõnnestus");
     } finally {
         loading.value = false;
+    }
+}
+
+/**
+ * Why a sign-in did not happen. The provider sends the browser back here
+ * rather than to a dead end, so the reason has to be readable from the URL.
+ */
+const authProblem = computed(() => {
+    switch (route.query.auth) {
+        case "notallowed":
+            return "See konto ei ole lubatud. Küsi ligipääsu serveri omanikult.";
+        case "cancelled":
+            return "Sisselogimine katkestati.";
+        case "unconfigured":
+            return "Sisselogimine pole serveris seadistatud.";
+        case "failed":
+            return "Sisselogimine ebaõnnestus. Proovi uuesti.";
+        default:
+            return null;
+    }
+});
+
+async function signOut() {
+    busy.value = true;
+    try {
+        await api.logout();
+        // Reloading rather than clearing local state: everything on this
+        // screen came from the session that has just stopped existing.
+        location.assign("/");
+    } finally {
+        busy.value = false;
     }
 }
 
@@ -154,16 +186,22 @@ function join() {
                 </button>
             </div>
 
-            <p
+            <div
                 v-if="signedOut"
-                class="rounded-xl bg-white/5 px-4 py-6 text-center text-white/60"
+                class="space-y-3 rounded-xl bg-white/5 px-4 py-6 text-center"
             >
-                Tabelite loomiseks pead olema sisse logitud.
-                <a href="/" class="font-bold text-villak-gold underline"
-                    >Laadi leht uuesti</a
+                <p class="text-white/60">
+                    Tabelite loomiseks ja mängu juhtimiseks logi sisse.
+                </p>
+                <!-- A link, not a fetch: the flow leaves for the identity
+                     provider and returns as a redirect. -->
+                <a
+                    :href="api.signInUrl('/')"
+                    class="tap inline-block rounded-xl bg-villak-gold px-6 py-3 font-bold text-villak-ink"
                 >
-                sisselogimiseks.
-            </p>
+                    Logi sisse
+                </a>
+            </div>
 
             <p
                 v-else-if="loading"
@@ -230,11 +268,27 @@ function join() {
                 </button>
             </div>
 
-            <p v-if="email" class="text-right text-xs text-white/30">
-                {{ email }}
+            <p
+                v-if="email"
+                class="flex items-center justify-end gap-3 text-xs text-white/30"
+            >
+                <span class="truncate">{{ email }}</span>
+                <button
+                    class="tap font-semibold text-white/50 underline hover:text-white"
+                    :disabled="busy"
+                    @click="signOut"
+                >
+                    Logi välja
+                </button>
             </p>
         </section>
 
+        <p
+            v-if="authProblem"
+            class="rounded-xl bg-red-500/15 px-4 py-3 text-center text-sm text-red-300"
+        >
+            {{ authProblem }}
+        </p>
         <p v-if="error" class="text-center text-sm text-red-400">{{ error }}</p>
     </main>
 </template>
