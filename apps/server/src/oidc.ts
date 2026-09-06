@@ -141,30 +141,3 @@ export class OidcClient {
         return email;
     }
 }
-
-export interface AllowList {
-    allows(email: string): boolean;
-    /** Zero means nobody can sign in, which is worth refusing to start over. */
-    readonly size: number;
-}
-
-/**
- * Who is allowed in, from the environment.
- *
- * An allowlist rather than accounts: the set of people who host a quiz is
- * small and known, and there is nothing to register, reset or lock out.
- * Comparison is case-insensitive, because an address typed into a systemd
- * unit and one returned by a provider will not always agree on case.
- */
-export function emailAllowList(raw: string | undefined): AllowList {
-    const allowed = new Set(
-        (raw ?? "")
-            .split(",")
-            .map((entry) => entry.trim().toLowerCase())
-            .filter(Boolean),
-    );
-    return {
-        size: allowed.size,
-        allows: (email) => allowed.has(email.trim().toLowerCase()),
-    };
-}
