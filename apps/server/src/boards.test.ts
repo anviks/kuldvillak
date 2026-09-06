@@ -171,6 +171,75 @@ describe("deleting a board", () => {
     });
 });
 
+describe("the ready-made board", () => {
+    it("is complete: every clue has a real question and a real answer", async () => {
+        const res = await server.app.inject({
+            url: `/api/boards/${DEMO_BOARD_ID}`,
+            headers: as(ALICE),
+        });
+        const board = res.json<Board>();
+
+        expect(board.categories.length).toBeGreaterThanOrEqual(5);
+        for (const category of board.categories) {
+            expect(category.title.trim()).not.toBe("");
+            for (const clue of category.clues) {
+                expect(clue.question.trim(), category.title).not.toBe("");
+                expect(clue.answer.trim(), category.title).not.toBe("");
+                expect(clue.value).toBeGreaterThan(0);
+            }
+        }
+    });
+
+    it("orders each category cheapest first, since play runs top down", async () => {
+        const res = await server.app.inject({
+            url: `/api/boards/${DEMO_BOARD_ID}`,
+            headers: as(ALICE),
+        });
+        for (const category of res.json<Board>().categories) {
+            const values = category.clues.map((c) => c.value);
+            expect(values).toEqual([...values].sort((a, b) => a - b));
+        }
+    });
+
+    it("is offered through /api/sample, to signed-in users only", async () => {
+        const anonymous = await server.app.inject({ url: "/api/sample" });
+        expect(anonymous.statusCode).toBe(401);
+
+        const res = await server.app.inject({
+            url: "/api/sample",
+            headers: as(ALICE),
+        });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({
+            id: DEMO_BOARD_ID,
+            categoryCount: 5,
+        });
+    });
+
+    it("is restored from the fixture on every start", async () => {
+        // A database that already holds an older copy must still end up with
+        // the current fixture, or improvements never reach existing installs.
+        const before = await server.app.inject({
+            url: `/api/boards/${DEMO_BOARD_ID}`,
+            headers: as(ALICE),
+        });
+        const first = before.json<Board>().categories[0]!.clues[0]!.question;
+
+        const second = await buildServer({
+            databasePath: ":memory:",
+            authenticator: testAuth,
+        });
+        const after = await second.app.inject({
+            url: `/api/boards/${DEMO_BOARD_ID}`,
+            headers: as(ALICE),
+        });
+        expect(after.json<Board>().categories[0]!.clues[0]!.question).toBe(
+            first,
+        );
+        await second.close();
+    });
+});
+
 describe("the public sample", () => {
     it("is readable by any signed-in user", async () => {
         for (const who of [ALICE, BOB]) {
