@@ -4,6 +4,7 @@ import QrcodeVue from "qrcode.vue";
 import { useGameStore } from "../stores/game";
 import { socket, watchRoom } from "../socket";
 import { invertOnto, settled } from "../composables/flip";
+import { useCountdown } from "../composables/countdown";
 
 /** The shared screen: read-only, never sends anything but `watchRoom`. */
 const props = defineProps<{ code: string }>();
@@ -12,6 +13,8 @@ const game = useGameStore();
 const joinUrl = computed(() => `${location.origin}/play/${props.code}`);
 const columns = computed(() => game.state?.categories.length ?? 0);
 const boardRef = ref<HTMLElement | null>(null);
+
+const { seconds: countdown, fraction, urgent } = useCountdown(() => game.timer);
 
 /**
  * The clue that the overlay belongs to. Needed on the way out as well, by
@@ -369,6 +372,32 @@ watch(
                             >
                                 {{ game.lockedPlayer.name }}
                             </p>
+
+                            <!-- Readable from the back of the room: the number
+                                 for anyone watching it, the bar for everyone
+                                 catching it out of the corner of an eye. -->
+                            <p
+                                v-if="game.timer"
+                                class="mt-10 font-mono text-8xl font-black tabular-nums"
+                                :class="
+                                    urgent ? 'text-red-400' : 'text-white/50'
+                                "
+                            >
+                                {{ countdown }}
+                            </p>
+                        </div>
+
+                        <div
+                            v-if="game.timer"
+                            class="absolute inset-x-0 bottom-0 h-3 overflow-hidden rounded-b-3xl bg-black/30"
+                        >
+                            <div
+                                class="h-full transition-[width] duration-100 ease-linear"
+                                :class="
+                                    urgent ? 'bg-red-500' : 'bg-villak-gold'
+                                "
+                                :style="{ width: `${fraction * 100}%` }"
+                            ></div>
                         </div>
                     </div>
                 </Transition>

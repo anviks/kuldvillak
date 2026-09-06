@@ -234,6 +234,12 @@ export interface GameState {
      * with the clue, exactly as they always have.
      */
     armed: boolean;
+    /**
+     * Whether the buzzers closed because the window ran out with nobody
+     * ringing in, as opposed to not having been opened yet. Both leave the
+     * buzzers shut, and the host deserves to know which happened.
+     */
+    buzzExpired: boolean;
     /** The window currently counting down, if any. */
     timer: TimerState | null;
     /** Null on a board that plays untimed. */

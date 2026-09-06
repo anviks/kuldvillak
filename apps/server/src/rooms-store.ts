@@ -90,6 +90,7 @@ function deserialize(saved: PersistedRoom): Room {
         // not time anybody actually had -- a timed board goes back to waiting
         // for the host to open the buzzers, and an untimed one is unchanged.
         armed: saved.board.timers ? false : (saved.armed ?? true),
+        buzzExpired: false,
         deadline: null,
         deadlineKind: null,
         deadlineTotalMs: null,

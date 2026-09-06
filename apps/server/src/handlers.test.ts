@@ -1552,6 +1552,7 @@ describe("the clue clock", () => {
         const held = await host.until((s) => s.phase === "clueOpen");
         expect(held.armed).toBe(false);
         expect(held.timer).toBeNull();
+        expect(held.buzzExpired).toBe(false);
 
         // A press before the host is ready must not take the lock, or a long
         // clue would be a race to guess when the reading ends.
@@ -1601,6 +1602,9 @@ describe("the clue clock", () => {
         const expired = await host.until((s) => !s.armed);
         expect(expired.phase).toBe("clueOpen");
         expect(expired.timer).toBeNull();
+        // Shut because the window ran out, not because it never opened -- the
+        // host console says so, and cannot tell the two apart otherwise.
+        expect(expired.buzzExpired).toBe(true);
         // Nobody answered, so nobody pays: what happens to the clue is the
         // host's call, not the clock's.
         expect(expired.players.find((p) => p.id === j1.playerId)!.score).toBe(

@@ -88,6 +88,8 @@ export interface Room {
      */
     deadline: number | null;
     deadlineKind: TimerKind | null;
+    /** Set when a buzz window ran out with nobody ringing in. */
+    buzzExpired: boolean;
     /** What the current window started at, so clients can draw a proportion. */
     deadlineTotalMs: number | null;
     /**
@@ -319,6 +321,7 @@ export function serialize(
         roundCount: roundCount(room.board),
         tiebreak: room.tiebreak !== null,
         armed: room.armed,
+        buzzExpired: room.buzzExpired,
         timer:
             room.deadline !== null && room.deadlineKind !== null
                 ? {
@@ -365,6 +368,7 @@ export class RoomRegistry {
             round: 0,
             answerRevealed: false,
             armed: false,
+            buzzExpired: false,
             deadline: null,
             deadlineKind: null,
             deadlineTotalMs: null,

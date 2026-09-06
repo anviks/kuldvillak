@@ -56,6 +56,10 @@ export const startGame = (): Promise<ActionResult> =>
 export const openClue = (clueId: string): Promise<ActionResult> =>
     new Promise((resolve) => socket.emit("openClue", { clueId }, resolve));
 
+/** Opens the buzzers once the host has read the clue aloud. */
+export const armBuzzers = (): Promise<ActionResult> =>
+    new Promise((resolve) => socket.emit("armBuzzers", resolve));
+
 export const closeClue = (): Promise<ActionResult> =>
     new Promise((resolve) => socket.emit("closeClue", resolve));
 

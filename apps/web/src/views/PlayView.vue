@@ -13,6 +13,7 @@ import {
     submitWager,
 } from "../socket";
 import { createTapDetector } from "../composables/tap";
+import { useCountdown } from "../composables/countdown";
 
 const props = defineProps<{ code: string }>();
 const game = useGameStore();
@@ -35,7 +36,18 @@ const lockedOut = computed(
 const iHaveTheBuzzer = computed(
     () => !!playerId.value && game.state?.lockedBy === playerId.value,
 );
-const armed = computed(() => game.phase === "clueOpen" && !lockedOut.value);
+/**
+ * Pressable only while the server says the buzzers are open. On a timed board
+ * that is not the whole time the clue is up: the host opens them once the clue
+ * has been read, and the window then closes on its own.
+ */
+const armed = computed(
+    () => game.phase === "clueOpen" && game.buzzersOpen && !lockedOut.value,
+);
+
+const { seconds: countdown, fraction, urgent } = useCountdown(() => game.timer);
+/** The clue is up, the buzzers are not open yet, and nothing has gone wrong. */
+const waitingToBuzz = computed(() => game.buzzersHeld && !lockedOut.value);
 
 /** Reattaches to the stored seat; called on mount and on every reconnect. */
 async function attach() {
@@ -280,6 +292,7 @@ async function sendAnswer() {
                     <template v-else-if="iHaveTheBuzzer">Sina vastad!</template>
                     <template v-else-if="lockedOut">Blokeeritud</template>
                     <template v-else-if="armed">Vajuta!</template>
+                    <template v-else-if="waitingToBuzz">Valmis…</template>
                     <template v-else-if="game.phase === 'locked'">
                         {{ game.lockedPlayer?.name }}
                     </template>
@@ -305,7 +318,34 @@ async function sendAnswer() {
                 >
                     Ootame mängu algust
                 </span>
+
+                <!-- The clock, big enough to read without looking away from
+                     the room. Only shown when it is this player's to watch. -->
+                <span
+                    v-if="
+                        game.timer &&
+                        (armed ||
+                            (iHaveTheBuzzer && game.timer.kind === 'answer'))
+                    "
+                    class="mt-4 font-mono text-6xl font-black tabular-nums"
+                    :class="urgent ? 'text-red-600' : 'opacity-60'"
+                >
+                    {{ countdown }}
+                </span>
             </button>
+
+            <!-- A bar under the button: a shrinking length is readable at a
+                 glance in a way a number is not. -->
+            <div
+                v-if="playerId && game.timer"
+                class="mx-5 mb-5 h-2 overflow-hidden rounded-full bg-white/10"
+            >
+                <div
+                    class="h-full rounded-full transition-[width] duration-100 ease-linear"
+                    :class="urgent ? 'bg-red-500' : 'bg-villak-gold'"
+                    :style="{ width: `${fraction * 100}%` }"
+                ></div>
+            </div>
         </template>
     </main>
 </template>

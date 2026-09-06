@@ -146,6 +146,7 @@ export function registerHandlers(
      */
     function armBuzzers(room: Room): void {
         room.armed = true;
+        room.buzzExpired = false;
         const timers = room.board.timers;
         if (!timers) return clearDeadline(room);
 
@@ -154,6 +155,7 @@ export function registerHandlers(
             // left to the host, who may reveal it, re-open the buzzers, or
             // move on.
             room.armed = false;
+            room.buzzExpired = true;
         });
     }
 
@@ -165,6 +167,7 @@ export function registerHandlers(
     function holdBuzzers(room: Room): void {
         clearDeadline(room);
         room.armed = !isTimed(room);
+        room.buzzExpired = false;
     }
 
     /** Re-opens the buzzers for whoever is left, or shuts them if nobody is. */
@@ -172,6 +175,7 @@ export function registerHandlers(
         if (!anyoneCanBuzz(room)) {
             clearDeadline(room);
             room.armed = false;
+            room.buzzExpired = false;
             return;
         }
         armBuzzers(room);

@@ -74,6 +74,20 @@ export const useGameStore = defineStore("game", () => {
             : null,
     );
 
+    /** The window counting down right now, if any. */
+    const timer = computed(() => state.value?.timer ?? null);
+    /** Whether this game plays against the clock at all. */
+    const timed = computed(() => !!state.value?.timers);
+    const buzzersOpen = computed(() => state.value?.armed ?? false);
+    /**
+     * The clue is up but the buzzers are shut -- either the host is still
+     * reading it, or the window ran out with nobody pressing.
+     */
+    const buzzersHeld = computed(
+        () => phase.value === "clueOpen" && !buzzersOpen.value,
+    );
+    const buzzExpired = computed(() => state.value?.buzzExpired ?? false);
+
     const final = computed(() => state.value?.final ?? null);
     /** True through every stage of the final round. */
     const inFinal = computed(() =>
@@ -109,6 +123,11 @@ export const useGameStore = defineStore("game", () => {
         roundLabel,
         final,
         inFinal,
+        timer,
+        timed,
+        buzzersOpen,
+        buzzersHeld,
+        buzzExpired,
         nameOf,
         reset,
         setError,

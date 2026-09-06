@@ -6,6 +6,7 @@ import type { PublicClue } from "@kuldvillak/shared";
 import { loadHostToken } from "../identity";
 import {
     advanceRound,
+    armBuzzers,
     award,
     judgeFinal,
     openFinalClue,
@@ -20,6 +21,7 @@ import {
     startTiebreak,
 } from "../socket";
 import { socket } from "../socket";
+import { useCountdown } from "../composables/countdown";
 
 const props = defineProps<{ code: string }>();
 const game = useGameStore();
@@ -34,6 +36,8 @@ async function beginTiebreak() {
     tiebreakQuestion.value = "";
     tiebreakAnswer.value = "";
 }
+
+const { seconds: countdown, urgent } = useCountdown(() => game.timer);
 
 const joinUrl = computed(() => `${location.origin}/play/${props.code}`);
 const boardUrl = computed(() => `${location.origin}/screen/${props.code}`);
@@ -400,6 +404,13 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                     <p class="text-2xl font-black">
                         {{ game.lockedPlayer?.name }} vastab
                     </p>
+                    <p
+                        v-if="game.timer?.kind === 'answer'"
+                        class="font-mono text-3xl font-black tabular-nums"
+                        :class="urgent ? 'text-red-700' : 'text-villak-ink/70'"
+                    >
+                        {{ countdown }}
+                    </p>
                     <div class="ml-auto flex gap-3">
                         <button
                             class="tap rounded-xl bg-emerald-600 px-6 py-3 font-bold text-white active:scale-95"
@@ -415,9 +426,45 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                         </button>
                     </div>
                 </div>
-                <p v-else class="text-lg text-white/50">
-                    Nupud on aktiivsed — ootan vastajat…
-                </p>
+                <!--
+                    On a timed board the buzzers wait for the host: the clue is
+                    read aloud first, and only then is there a race. Untimed,
+                    they are already open and there is nothing to press here.
+                -->
+                <div
+                    v-else-if="game.buzzersHeld && game.timed"
+                    class="space-y-2"
+                >
+                    <p v-if="game.buzzExpired" class="text-lg text-amber-300">
+                        Keegi ei vajutanud õigeks ajaks.
+                    </p>
+                    <button
+                        class="tap rounded-xl bg-villak-gold px-8 py-4 text-lg font-bold text-villak-ink"
+                        @click="run(armBuzzers)"
+                    >
+                        {{
+                            game.buzzExpired
+                                ? "Ava nupud uuesti"
+                                : "Nupud vabaks"
+                        }}
+                    </button>
+                    <p v-if="!game.buzzExpired" class="text-sm text-white/40">
+                        Loe küsimus ette ja ava siis nupud — kell hakkab käima
+                        alles siis.
+                    </p>
+                </div>
+                <div v-else class="flex items-center gap-4">
+                    <p class="text-lg text-white/50">
+                        Nupud on aktiivsed — ootan vastajat…
+                    </p>
+                    <p
+                        v-if="game.timer?.kind === 'buzz'"
+                        class="font-mono text-3xl font-black tabular-nums"
+                        :class="urgent ? 'text-red-400' : 'text-villak-gold'"
+                    >
+                        {{ countdown }}
+                    </p>
+                </div>
 
                 <div class="flex flex-wrap gap-3">
                     <button
