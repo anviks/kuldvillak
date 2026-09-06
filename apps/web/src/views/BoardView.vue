@@ -134,6 +134,42 @@ watch(
                 </ul>
             </section>
 
+            <!-- Where the game actually ends, for everyone at once. -->
+            <section
+                v-else-if="game.finished"
+                class="m-auto w-full max-w-3xl text-center"
+            >
+                <p class="text-5xl font-black text-villak-gold">Mäng läbi</p>
+                <ol class="mt-12 space-y-3">
+                    <li
+                        v-for="(row, i) in game.standings"
+                        :key="row.player.id"
+                        class="flex items-center gap-6 rounded-2xl px-8 py-5"
+                        :class="
+                            row.won
+                                ? 'bg-villak-gold text-villak-ink'
+                                : 'bg-villak-deep'
+                        "
+                    >
+                        <span class="w-10 text-3xl font-black opacity-50">
+                            {{ i + 1 }}
+                        </span>
+                        <span class="flex-1 text-left text-4xl font-bold">
+                            {{ row.player.name }}
+                        </span>
+                        <span class="text-4xl font-black">
+                            {{ row.player.score }}
+                        </span>
+                    </li>
+                </ol>
+                <p
+                    v-if="game.state.winnerIds.length > 1"
+                    class="mt-10 text-2xl text-white/60"
+                >
+                    Viik — esikohta jagatakse
+                </p>
+            </section>
+
             <!--
                 The board stays mounted while a clue is open: the overlay grows
                 out of one of its tiles, so the tile has to still be there to
@@ -233,7 +269,7 @@ watch(
             <!-- Scores stay visible through a clue: the overlay covers only
                  the board area, not the whole screen. -->
             <footer
-                v-if="game.phase !== 'lobby'"
+                v-if="game.phase !== 'lobby' && !game.finished"
                 class="mt-6 flex justify-center gap-6"
             >
                 <div

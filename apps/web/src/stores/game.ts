@@ -57,6 +57,16 @@ export const useGameStore = defineStore("game", () => {
      * game renders the old board and players until the first snapshot lands --
      * and keeps rendering them for good if attaching fails.
      */
+    /** Final standings, best first. Only meaningful once finished. */
+    const standings = computed(() =>
+        players.value.map((player) => ({
+            player,
+            won: state.value?.winnerIds.includes(player.id) ?? false,
+        })),
+    );
+
+    const finished = computed(() => state.value?.phase === "finished");
+
     function reset() {
         state.value = null;
         lastBuzz.value = null;
@@ -76,6 +86,8 @@ export const useGameStore = defineStore("game", () => {
         players,
         lockedPlayer,
         controlPlayer,
+        standings,
+        finished,
         reset,
         setError,
     };

@@ -722,3 +722,128 @@ describe("who may host", () => {
         expect(locked.lockedBy).toBe(joined.playerId);
     });
 });
+
+/** A board cut down to a single clue, so exhausting it takes one move. */
+async function oneClueGame() {
+    const created = await server.app.inject({
+        method: "POST",
+        url: "/api/boards",
+        headers: asUserHeaders(HOST_USER),
+        payload: {},
+    });
+    const board = created.json<Board>();
+
+    for (const category of board.categories.slice(1)) {
+        await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}/categories/${category.id}`,
+            headers: asUserHeaders(HOST_USER),
+        });
+    }
+    for (let i = 0; i < 4; i++) {
+        await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}/rows/1`,
+            headers: asUserHeaders(HOST_USER),
+        });
+    }
+
+    const host = await open(HOST_USER);
+    const room = await host.ask("createRoom", { boardId: board.id });
+    const player = await open();
+    const joined = await player.ask("joinRoom", {
+        code: room.code,
+        name: "Mari",
+    });
+    await host.ask("startGame");
+    const state = await host.until((s) => s.phase === "board");
+    expect(state.categories).toHaveLength(1);
+    expect(state.categories[0]!.clues).toHaveLength(1);
+
+    return { host, player, joined, clueId: state.categories[0]!.clues[0]!.id };
+}
+
+describe("ending a game", () => {
+    it("finishes by itself once the last clue is judged", async () => {
+        const { host, player, clueId } = await oneClueGame();
+        await host.ask("openClue", { clueId });
+        player.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: true });
+
+        const state = await host.until((s) => s.phase === "finished");
+        expect(state.activeClue).toBeNull();
+    });
+
+    it("finishes when the last clue is closed unanswered", async () => {
+        const { host, clueId } = await oneClueGame();
+        await host.ask("openClue", { clueId });
+        await host.ask("closeClue");
+        expect((await host.until((s) => s.phase === "finished")).phase).toBe(
+            "finished",
+        );
+    });
+
+    it("stays on the board while clues remain", async () => {
+        const { host, clueId } = await seatedGame();
+        await host.ask("openClue", { clueId });
+        await host.ask("closeClue");
+        const state = await host.until((s) => s.phase === "board");
+        expect(state.phase).toBe("board");
+    });
+
+    it("names the player on the highest score", async () => {
+        const { host, player, joined, clueId } = await oneClueGame();
+        await host.ask("openClue", { clueId });
+        player.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: true });
+
+        const state = await host.until((s) => s.phase === "finished");
+        expect(state.winnerIds).toEqual([joined.playerId]);
+    });
+
+    it("names everyone tied at the top", async () => {
+        const { host, j1, j2 } = await seatedGame();
+        // Nobody scored, so both players are level on zero.
+        await host.ask("endGame");
+        const state = await host.until((s) => s.phase === "finished");
+        expect(state.winnerIds).toHaveLength(2);
+        expect(state.winnerIds).toContain(j1.playerId);
+        expect(state.winnerIds).toContain(j2.playerId);
+    });
+
+    it("reports no winner before the game is over", async () => {
+        const { host } = await seatedGame();
+        expect(host.latest()!.winnerIds).toEqual([]);
+    });
+
+    it("lets the host stop early, abandoning the open clue", async () => {
+        const { host, clueId } = await seatedGame();
+        await host.ask("openClue", { clueId });
+        await host.until((s) => s.phase === "clueOpen");
+
+        expect((await host.ask("endGame")).ok).toBe(true);
+        const state = await host.until((s) => s.phase === "finished");
+        expect(state.activeClue).toBeNull();
+    });
+
+    it("refuses to end a game twice", async () => {
+        const { host } = await seatedGame();
+        await host.ask("endGame");
+        await host.until((s) => s.phase === "finished");
+        expect((await host.ask("endGame")).ok).toBe(false);
+    });
+
+    it("refuses an ending from a player socket", async () => {
+        const { p1 } = await seatedGame();
+        expect((await p1.ask("endGame")).ok).toBe(false);
+    });
+
+    it("will not open another clue once finished", async () => {
+        const { host, clueId } = await seatedGame();
+        await host.ask("endGame");
+        await host.until((s) => s.phase === "finished");
+        expect((await host.ask("openClue", { clueId })).ok).toBe(false);
+    });
+});

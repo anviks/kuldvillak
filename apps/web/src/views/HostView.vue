@@ -7,6 +7,7 @@ import { loadHostToken } from "../identity";
 import {
     award,
     closeClue,
+    endGame,
     hostRejoin,
     openClue,
     resetBuzzer,
@@ -127,6 +128,33 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                 </button>
             </section>
 
+            <!-- Finished -->
+            <section v-else-if="game.finished" class="space-y-4">
+                <p class="text-3xl font-black text-villak-gold">Mäng läbi</p>
+                <ol class="space-y-2">
+                    <li
+                        v-for="(row, i) in game.standings"
+                        :key="row.player.id"
+                        class="flex items-center gap-4 rounded-xl px-4 py-3"
+                        :class="
+                            row.won
+                                ? 'bg-villak-gold text-villak-ink'
+                                : 'bg-white/5'
+                        "
+                    >
+                        <span class="w-6 font-black opacity-50">{{
+                            i + 1
+                        }}</span>
+                        <span class="flex-1 font-semibold">
+                            {{ row.player.name }}
+                        </span>
+                        <span class="font-mono font-black">
+                            {{ row.player.score }}
+                        </span>
+                    </li>
+                </ol>
+            </section>
+
             <!-- Board -->
             <section v-else-if="game.phase === 'board'" class="space-y-2">
                 <p v-if="game.controlPlayer" class="text-white/60">
@@ -245,7 +273,10 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
             </section>
 
             <!-- Scoreboard -->
-            <section class="mt-8 border-t border-white/10 pt-5">
+            <section
+                v-if="!game.finished"
+                class="mt-8 border-t border-white/10 pt-5"
+            >
                 <ul class="flex flex-wrap gap-3">
                     <li
                         v-for="player in game.players"
@@ -291,6 +322,17 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                     </li>
                 </ul>
             </section>
+            <div
+                v-if="game.phase !== 'lobby' && !game.finished"
+                class="mt-8 border-t border-white/10 pt-5"
+            >
+                <button
+                    class="tap rounded-xl border border-white/15 px-5 py-3 text-sm text-white/50 hover:bg-white/5 hover:text-white"
+                    @click="run(endGame)"
+                >
+                    Lõpeta mäng
+                </button>
+            </div>
         </template>
     </main>
 </template>

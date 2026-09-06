@@ -17,7 +17,7 @@
  * Buzzes are only ever accepted in `clueOpen`, and the move to `locked` is the
  * guard that makes the race safe -- see resolveBuzz in the server.
  */
-export type Phase = "lobby" | "board" | "clueOpen" | "locked";
+export type Phase = "lobby" | "board" | "clueOpen" | "locked" | "finished";
 
 /** Ambiguous glyphs are omitted: no I/1, no O/0. Codes get read aloud. */
 export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -118,6 +118,11 @@ export interface GameState {
      * true -- a hint that cannot tell is a hint that nags.
      */
     screenConnected: boolean;
+    /**
+     * Who won, once the game is finished; empty before that. More than one on
+     * a tie, which the room can settle however it likes.
+     */
+    winnerIds: string[];
     /** True only in the copy sent to the host socket. */
     isHost: boolean;
 }

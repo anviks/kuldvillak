@@ -15,6 +15,7 @@ import {
 import {
     findClue,
     firstPlayerId,
+    isBoardExhausted,
     nextClueId,
     serialize,
     type Room,
@@ -68,6 +69,18 @@ export function registerHandlers(
     loadBoard: (boardId: string, email: string) => Board | null,
     persist: (room: Room) => void,
 ): void {
+    /**
+     * Where a room lands once a clue has been consumed. Both callers go
+     * through here so they cannot disagree about when a game is over.
+     */
+    function afterClue(room: Room): void {
+        room.activeClueId = null;
+        room.answerRevealed = false;
+        room.lockedBy = null;
+        room.lockedOut.clear();
+        room.phase = isBoardExhausted(room) ? "finished" : "board";
+    }
+
     /**
      * Clients and disk see the same change at the same moment, so a restart
      * resumes from exactly what the room last showed.
@@ -272,11 +285,7 @@ export function registerHandlers(
                 return reply(cb, fail("Ükski küsimus pole avatud"));
 
             room.used.add(room.activeClueId);
-            room.activeClueId = null;
-            room.answerRevealed = false;
-            room.phase = "board";
-            room.lockedBy = null;
-            room.lockedOut.clear();
+            afterClue(room);
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);
@@ -306,11 +315,7 @@ export function registerHandlers(
                 // stays with whoever chose the clue.
                 room.control = player.id;
                 room.used.add(found.clue.id);
-                room.activeClueId = null;
-                room.answerRevealed = false;
-                room.phase = "board";
-                room.lockedBy = null;
-                room.lockedOut.clear();
+                afterClue(room);
             } else {
                 // Wrong answer: the clue stays open and everyone else can still buzz.
                 player.score -= found.clue.value;
@@ -337,6 +342,26 @@ export function registerHandlers(
             room.lockedBy = null;
             room.lockedOut.clear();
             room.phase = "clueOpen";
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            push(room);
+        });
+
+        socket.on("endGame", (cb) => {
+            const room = asHost();
+            if (!room)
+                return reply(cb, fail("Ainult juht saab mängu lõpetada"));
+            if (room.phase === "finished") {
+                return reply(cb, fail("Mäng on juba läbi"));
+            }
+
+            // Stopping early abandons whatever was on screen: people are
+            // leaving, not waiting for the clue to be judged.
+            room.phase = "finished";
+            room.activeClueId = null;
+            room.lockedBy = null;
+            room.lockedOut.clear();
+            room.answerRevealed = false;
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);

@@ -183,6 +183,12 @@ migrated without it.
   If the holder's seat finally expires the pick passes on, so the board is
   never left without a picker. The host can open any clue regardless -- the
   badge exists to save the host remembering, not to argue with the table.
+- **A game ends when the last clue is judged.** The room moves to `finished`
+  by itself, and both paths that consume a clue go through one function, so
+  they cannot disagree about when that is. The host can also stop early, which
+  abandons whatever was on screen -- people are leaving, not waiting for a
+  ruling. Winners are everyone on the highest score, so a tie is reported
+  rather than broken.
 - **Categories are played from the top down.** Only the topmost unplayed clue
   in a category can be opened, and the server rejects anything else rather than
   relying on the tiles being disabled. This is the one rule that _is_ enforced
@@ -331,5 +337,10 @@ Vite rejects requests with an unrecognised `Host` header, so `.ts.net` is listed
 
 ## Next milestones
 
-- Kuldvillak scoring rules and the final wager round
+Rules still to come, each independently optional where noted:
+
+- A tiebreaker clue when the top score is shared
+- A second round with doubled values (optional per board)
+- A final wagering round (optional per board)
+- Clue and answer timers
 - Optional RTT-compensated buzz timing for players on uneven connections

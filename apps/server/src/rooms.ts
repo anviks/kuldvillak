@@ -79,6 +79,24 @@ export function nextClueId(room: Room, category: Category): string | null {
     return category.clues.find((c) => !room.used.has(c.id))?.id ?? null;
 }
 
+/** Every clue on the board has been played. */
+export function isBoardExhausted(room: Room): boolean {
+    return room.board.categories.every((category) =>
+        category.clues.every((clue) => room.used.has(clue.id)),
+    );
+}
+
+/**
+ * Players on the highest score. More than one on a tie: the room is told what
+ * happened rather than the app inventing a decider.
+ */
+export function winnersOf(room: Room): string[] {
+    const players = [...room.players.values()];
+    if (!players.length) return [];
+    const best = Math.max(...players.map((p) => p.score));
+    return players.filter((p) => p.score === best).map((p) => p.id);
+}
+
 export function serialize(room: Room, isHost: boolean): GameState {
     let activeClue: ActiveClue | null = null;
     if (room.activeClueId) {
@@ -125,6 +143,7 @@ export function serialize(room: Room, isHost: boolean): GameState {
         lockedBy: room.lockedBy,
         lockedOut: [...room.lockedOut],
         control: room.control,
+        winnerIds: room.phase === "finished" ? winnersOf(room) : [],
         answerRevealed: room.answerRevealed,
         screenConnected: room.watchers.size > 0,
         isHost,

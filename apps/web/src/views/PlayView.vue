@@ -175,7 +175,8 @@ onBeforeUnmount(tap.cancel);
                 @pointerleave="tap.cancel"
             >
                 <span class="text-5xl font-black uppercase tracking-tight">
-                    <template v-if="iHaveTheBuzzer">Sina vastad!</template>
+                    <template v-if="game.finished">Mäng läbi</template>
+                    <template v-else-if="iHaveTheBuzzer">Sina vastad!</template>
                     <template v-else-if="lockedOut">Blokeeritud</template>
                     <template v-else-if="armed">Vajuta!</template>
                     <template v-else-if="game.phase === 'locked'">
@@ -183,8 +184,15 @@ onBeforeUnmount(tap.cancel);
                     </template>
                     <template v-else>Oota…</template>
                 </span>
+                <span v-if="game.finished" class="mt-3 text-lg font-medium">
+                    {{
+                        playerId && game.state?.winnerIds.includes(playerId)
+                            ? "Sina võitsid!"
+                            : `Sinu tulemus: ${me?.score ?? 0}`
+                    }}
+                </span>
                 <span
-                    v-if="game.phase === 'lobby'"
+                    v-else-if="game.phase === 'lobby'"
                     class="mt-3 text-lg font-medium"
                 >
                     Ootame mängu algust
