@@ -4,8 +4,15 @@ A JeopardyLabs-style quiz game where **players buzz in from their own phones**.
 Host runs the board on a laptop, the projector shows a read-only screen, and everyone
 else joins by scanning a QR code.
 
-Milestone 2 (current): boards are authored in a browser editor and stored in SQLite.
-The actual Kuldvillak rules come next.
+Boards are authored in a browser editor, owned by a signed-in user and stored in
+SQLite. A game runs across three surfaces: the host console, a shared screen, and
+a buzzer on each player's phone. Games survive a server restart.
+
+The rules in place are the buzzer loop and scoring, top-down category order,
+whose turn it is to pick, revealing an answer to the room, ending the game, and
+settling a shared top score. What is not built yet is listed under
+[Next milestones](#next-milestones) -- that list is the one place this README
+tracks progress, so nothing else here needs updating as it lands.
 
 ## Quick start
 
