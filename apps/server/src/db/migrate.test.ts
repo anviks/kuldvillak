@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
+import { is } from "drizzle-orm";
+import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEMO_BOARD_ID } from "@kuldvillak/shared";
 import { createDb } from "./index";
+import * as schema from "./schema";
 
 let dir: string;
 let path: string;
@@ -33,161 +35,74 @@ const tables = () =>
 const columns = (table: string) =>
     raw<{ name: string }>(`PRAGMA table_info(${table})`).map((r) => r.name);
 
+const indexNames = () =>
+    raw<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type='index'",
+    ).map((r) => r.name);
+
 const migrationCount = () =>
     raw<{ c: number }>("SELECT count(*) c FROM __drizzle_migrations")[0]!.c;
 
-/**
- * A database in the shape this project used before it had migrations: no
- * owner_id, an edit_token that is NOT NULL, no rooms table, no owner index.
- */
-function seedPreMigrationDatabase() {
-    const sqlite = new Database(path);
-    sqlite.exec(`
-        CREATE TABLE boards (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL,
-            edit_token TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL
-        );
-        CREATE TABLE categories (
-            id TEXT PRIMARY KEY,
-            board_id TEXT NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
-            title TEXT NOT NULL DEFAULT '',
-            position INTEGER NOT NULL
-        );
-        CREATE TABLE clues (
-            id TEXT PRIMARY KEY,
-            category_id TEXT NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
-            position INTEGER NOT NULL,
-            value INTEGER NOT NULL,
-            question TEXT NOT NULL DEFAULT '',
-            answer TEXT NOT NULL DEFAULT ''
-        );
-    `);
-    sqlite
-        .prepare(
-            "INSERT INTO boards (id,title,edit_token,created_at,updated_at) VALUES (?,?,?,?,?)",
-        )
-        .run("legacy", "Vana tabel", "secret-token", 1, 1);
-    sqlite.close();
-}
+/** Every table schema.ts declares, whatever it happens to be called. */
+const declaredTables = (): SQLiteTable[] =>
+    (Object.values(schema) as unknown[]).filter((v): v is SQLiteTable =>
+        is(v, SQLiteTable),
+    );
 
-describe("a fresh database", () => {
-    it("is built entirely by the migration", () => {
+describe("migrating a database", () => {
+    it("builds a fresh one entirely from the migrations", () => {
         createDb(path).sqlite.close();
         expect(tables()).toContain("boards");
         expect(tables()).toContain("rooms");
-        expect(columns("boards")).toContain("owner_id");
         expect(migrationCount()).toBe(1);
     });
 
-    it("gets the owner index the board list depends on", () => {
+    it("does not re-run on subsequent opens", () => {
         createDb(path).sqlite.close();
-        const indexes = raw<{ name: string }>(
-            "SELECT name FROM sqlite_master WHERE type='index'",
-        ).map((r) => r.name);
-        expect(indexes).toContain("boards_owner_idx");
+        createDb(path).sqlite.close();
+        createDb(path).sqlite.close();
+        expect(migrationCount()).toBe(1);
+    });
+
+    it("enforces the foreign keys the cascades depend on", () => {
+        const { sqlite } = createDb(path);
+        expect(sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
+        sqlite.close();
     });
 });
 
-describe("a database predating migrations", () => {
-    it("is adapted and recorded rather than rebuilt", () => {
-        seedPreMigrationDatabase();
+/**
+ * schema.ts drives the ORM's queries, the migrations drive the database. If
+ * they disagree the app is querying something that is not there -- which is
+ * exactly what happened when boards_owner_idx lived only in hand-written SQL
+ * and no database built from the schema alone ever had it.
+ */
+describe("schema.ts and the migrations agree", () => {
+    it("creates every declared table with every declared column", () => {
         createDb(path).sqlite.close();
+        const present = tables();
 
-        // The initial migration is plain CREATE TABLE; running it here would
-        // fail. It must be recorded as already applied instead.
-        expect(migrationCount()).toBe(1);
-        expect(columns("boards")).toContain("owner_id");
-        expect(columns("boards")).not.toContain("edit_token");
-        expect(tables()).toContain("rooms");
+        for (const table of declaredTables()) {
+            const declared = getTableConfig(table);
+            expect(present, `table ${declared.name}`).toContain(declared.name);
+
+            const actual = columns(declared.name);
+            for (const column of declared.columns) {
+                expect(actual, `${declared.name}.${column.name}`).toContain(
+                    column.name,
+                );
+            }
+        }
     });
 
-    it("keeps the boards that were already there", () => {
-        seedPreMigrationDatabase();
+    it("creates every declared index", () => {
         createDb(path).sqlite.close();
-        const boards = raw<{ id: string; title: string }>(
-            "SELECT id, title FROM boards WHERE id = 'legacy'",
-        );
-        expect(boards[0]!.title).toBe("Vana tabel");
-    });
+        const actual = indexNames();
 
-    it("can accept new boards once edit_token is gone", () => {
-        // edit_token was NOT NULL with no default: left in place it would
-        // block every insert the app makes.
-        seedPreMigrationDatabase();
-        const { sqlite } = createDb(path);
-        expect(() =>
-            sqlite
-                .prepare(
-                    "INSERT INTO boards (id,title,owner_id,created_at,updated_at) VALUES (?,?,?,?,?)",
-                )
-                .run("new", "Uus", "me@example.com", 2, 2),
-        ).not.toThrow();
-        sqlite.close();
-    });
-
-    it("does not run again on the next boot", () => {
-        seedPreMigrationDatabase();
-        createDb(path).sqlite.close();
-        createDb(path).sqlite.close();
-        createDb(path).sqlite.close();
-        expect(migrationCount()).toBe(1);
-    });
-});
-
-describe("claiming ownerless boards", () => {
-    const ownerOf = (id: string) =>
-        raw<{ owner_id: string | null }>(
-            "SELECT owner_id FROM boards WHERE id = ?",
-            id,
-        )[0]?.owner_id ?? null;
-
-    function seedOrphan(id: string, ownerId: string | null) {
-        const { sqlite } = createDb(path);
-        sqlite
-            .prepare(
-                "INSERT OR REPLACE INTO boards (id,title,owner_id,created_at,updated_at) VALUES (?,?,?,?,?)",
-            )
-            .run(id, "Orphan", ownerId, Date.now(), Date.now());
-        sqlite.close();
-    }
-
-    it("claims them when an initial owner is configured", () => {
-        seedOrphan("orphan", null);
-        createDb(path, { initialOwnerEmail: "me@example.com" }).sqlite.close();
-        expect(ownerOf("orphan")).toBe("me@example.com");
-    });
-
-    it("still claims boards orphaned by an earlier run", () => {
-        // Not a migration, so it is not consumed by having run once: a
-        // database opened before the variable was set can still be repaired.
-        seedOrphan("orphan", null);
-        createDb(path).sqlite.close();
-        expect(ownerOf("orphan")).toBeNull();
-
-        createDb(path, { initialOwnerEmail: "me@example.com" }).sqlite.close();
-        expect(ownerOf("orphan")).toBe("me@example.com");
-    });
-
-    it("never reassigns a board that already has an owner", () => {
-        seedOrphan("owned", "first@example.com");
-        createDb(path, {
-            initialOwnerEmail: "second@example.com",
-        }).sqlite.close();
-        expect(ownerOf("owned")).toBe("first@example.com");
-    });
-
-    it("leaves the sample ownerless, so it stays public", () => {
-        seedOrphan(DEMO_BOARD_ID, null);
-        createDb(path, { initialOwnerEmail: "me@example.com" }).sqlite.close();
-        expect(ownerOf(DEMO_BOARD_ID)).toBeNull();
-    });
-
-    it("does nothing at all without an initial owner", () => {
-        seedOrphan("orphan", null);
-        createDb(path).sqlite.close();
-        expect(ownerOf("orphan")).toBeNull();
+        for (const table of declaredTables()) {
+            for (const index of getTableConfig(table).indexes) {
+                expect(actual, index.config.name).toContain(index.config.name);
+            }
+        }
     });
 });

@@ -115,13 +115,15 @@ column it indexed, and a data fix gated on the presence of an old column, which
 made it a one-shot that could never be re-run. Neither is expressible now: steps
 are ordered and recorded rather than deduced.
 
-`baselinePreMigrationDatabase` is a one-time adapter for databases created
-before this existed. Their schema was applied by hand, so migration 0000 would
-fail against them; it brings them to that exact shape and records 0000 as
-applied. Delete it once no untracked database remains.
+Nothing inspects the schema and guesses. `createDb` opens the file, sets its
+pragmas, and runs whatever migrations that database has not run -- there is no
+other path to a schema, and no code that behaves differently depending on what
+it finds.
 
-Claiming ownerless boards is deliberately **not** a migration: it is driven by
-configuration, and it is meant to be repeatable.
+A test asserts the migrations produce every table, column and index that
+`schema.ts` declares. That disagreement is not hypothetical: `boards_owner_idx`
+once lived only in hand-written SQL, so a database built from the schema alone
+silently lacked it.
 
 ## Authentication
 

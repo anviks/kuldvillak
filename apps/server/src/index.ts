@@ -66,18 +66,12 @@ export async function buildServer(
         databasePath?: string;
         /** Injected by tests so identities can be controlled directly. */
         authenticator?: Authenticator;
-        /** Claims ownerless boards on start; see the migration notes. */
-        initialOwnerEmail?: string;
     } = {},
 ): Promise<BuiltServer> {
     const app = Fastify({ logger: opts.logger ?? false });
     const registry = new RoomRegistry();
     const { db, sqlite } = createDb(
         opts.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DB_PATH,
-        {
-            initialOwnerEmail:
-                opts.initialOwnerEmail ?? process.env.INITIAL_OWNER_EMAIL,
-        },
     );
     const demoBoardId = reseedSampleBoard(db);
     const auth = opts.authenticator ?? resolveAuthenticator();
