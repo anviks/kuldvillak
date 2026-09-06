@@ -1,43 +1,49 @@
-import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
     CreateBoardInput,
-    EDIT_TOKEN_HEADER,
     UpdateBoardInput,
     UpdateCategoryInput,
     UpdateClueInput,
 } from "@kuldvillak/shared";
+import type { Authenticator, Identity } from "../auth";
 import type { Db } from "../db";
 import * as repo from "../boards-repo";
 
-/** Constant-time compare so a wrong token leaks nothing through timing. */
-function tokensMatch(provided: string, expected: string): boolean {
-    const a = Buffer.from(provided);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length) return false;
-    return timingSafeEqual(a, b);
-}
+export function registerBoardRoutes(
+    app: FastifyInstance,
+    db: Db,
+    auth: Authenticator,
+): void {
+    /** Resolves the signed-in user, or answers 401 and returns null. */
+    async function requireUser(
+        request: FastifyRequest,
+        reply: FastifyReply,
+    ): Promise<Identity | null> {
+        const identity = await auth(request.headers);
+        if (!identity) {
+            reply.code(401).send({ error: "Logi sisse" });
+            return null;
+        }
+        return identity;
+    }
 
-export function registerBoardRoutes(app: FastifyInstance, db: Db): void {
     /**
-     * Resolves write access. Returns the board id on success, or sends the
-     * response and returns null -- callers must return immediately when null.
+     * Write access: signed in, and the owner of this board.
+     *
+     * A board owned by somebody else answers 404 rather than 403, so the API
+     * does not confirm which board ids exist to people who cannot see them.
      */
-    function requireEditor(
+    async function requireOwner(
         request: FastifyRequest,
         reply: FastifyReply,
         boardId: string,
-    ): string | null {
-        const expected = repo.getEditToken(db, boardId);
-        if (!expected) {
-            reply.code(404).send({ error: "Tabelit ei leitud" });
-            return null;
-        }
+    ): Promise<string | null> {
+        const identity = await requireUser(request, reply);
+        if (!identity) return null;
 
-        const header = request.headers[EDIT_TOKEN_HEADER];
-        const provided = Array.isArray(header) ? header[0] : header;
-        if (!provided || !tokensMatch(provided, expected)) {
-            reply.code(403).send({ error: "Puudub muutmisõigus" });
+        const owner = repo.getBoardOwner(db, boardId);
+        if (!owner || owner.ownerId !== identity.email) {
+            reply.code(404).send({ error: "Tabelit ei leitud" });
             return null;
         }
         return boardId;
@@ -51,32 +57,70 @@ export function registerBoardRoutes(app: FastifyInstance, db: Db): void {
         return reply.send(board);
     }
 
+    app.get("/api/me", async (request, reply) => {
+        const identity = await auth(request.headers);
+        if (!identity) return reply.code(401).send({ error: "Logi sisse" });
+        return reply.send({ email: identity.email });
+    });
+
+    app.get("/api/boards", async (request, reply) => {
+        const identity = await requireUser(request, reply);
+        if (!identity) return;
+        return reply.send(repo.listBoardsByOwner(db, identity.email));
+    });
+
     app.post("/api/boards", async (request, reply) => {
+        const identity = await requireUser(request, reply);
+        if (!identity) return;
+
         const parsed = CreateBoardInput.safeParse(request.body ?? {});
         if (!parsed.success) {
             return reply.code(400).send({ error: "Vigane pealkiri" });
         }
-        const { board, editToken } = repo.createBoard(db, parsed.data);
-        return reply.code(201).send({ board, editToken });
+        const board = repo.createBoard(db, {
+            ownerId: identity.email,
+            title: parsed.data.title,
+        });
+        return reply.code(201).send(board);
     });
 
     app.get<{ Params: { boardId: string } }>(
         "/api/boards/:boardId",
         async (request, reply) => {
-            // Read access is granted by knowing the unguessable id. The host
-            // needs answers, and players never fetch boards directly.
-            const board = repo.getBoard(db, request.params.boardId);
-            if (!board) {
+            const identity = await requireUser(request, reply);
+            if (!identity) return;
+
+            const owner = repo.getBoardOwner(db, request.params.boardId);
+            // Readable by its owner, or by anyone if it is the public sample.
+            const visible =
+                owner &&
+                (owner.ownerId === identity.email || owner.ownerId === null);
+            if (!visible) {
                 return reply.code(404).send({ error: "Tabelit ei leitud" });
             }
-            return reply.send(board);
+            return sendBoard(reply, request.params.boardId);
+        },
+    );
+
+    app.delete<{ Params: { boardId: string } }>(
+        "/api/boards/:boardId",
+        async (request, reply) => {
+            const boardId = await requireOwner(
+                request,
+                reply,
+                request.params.boardId,
+            );
+            if (!boardId) return;
+
+            repo.deleteBoard(db, boardId);
+            return reply.code(204).send();
         },
     );
 
     app.patch<{ Params: { boardId: string } }>(
         "/api/boards/:boardId",
         async (request, reply) => {
-            const boardId = requireEditor(
+            const boardId = await requireOwner(
                 request,
                 reply,
                 request.params.boardId,
@@ -95,7 +139,7 @@ export function registerBoardRoutes(app: FastifyInstance, db: Db): void {
     app.post<{ Params: { boardId: string } }>(
         "/api/boards/:boardId/categories",
         async (request, reply) => {
-            const boardId = requireEditor(
+            const boardId = await requireOwner(
                 request,
                 reply,
                 request.params.boardId,
@@ -109,7 +153,7 @@ export function registerBoardRoutes(app: FastifyInstance, db: Db): void {
     app.patch<{ Params: { boardId: string; categoryId: string } }>(
         "/api/boards/:boardId/categories/:categoryId",
         async (request, reply) => {
-            const boardId = requireEditor(
+            const boardId = await requireOwner(
                 request,
                 reply,
                 request.params.boardId,
@@ -136,7 +180,7 @@ export function registerBoardRoutes(app: FastifyInstance, db: Db): void {
     app.delete<{ Params: { boardId: string; categoryId: string } }>(
         "/api/boards/:boardId/categories/:categoryId",
         async (request, reply) => {
-            const boardId = requireEditor(
+            const boardId = await requireOwner(
                 request,
                 reply,
                 request.params.boardId,
@@ -158,7 +202,7 @@ export function registerBoardRoutes(app: FastifyInstance, db: Db): void {
     app.post<{ Params: { boardId: string } }>(
         "/api/boards/:boardId/rows",
         async (request, reply) => {
-            const boardId = requireEditor(
+            const boardId = await requireOwner(
                 request,
                 reply,
                 request.params.boardId,
@@ -172,7 +216,7 @@ export function registerBoardRoutes(app: FastifyInstance, db: Db): void {
     app.delete<{ Params: { boardId: string; position: string } }>(
         "/api/boards/:boardId/rows/:position",
         async (request, reply) => {
-            const boardId = requireEditor(
+            const boardId = await requireOwner(
                 request,
                 reply,
                 request.params.boardId,
@@ -193,7 +237,7 @@ export function registerBoardRoutes(app: FastifyInstance, db: Db): void {
     app.patch<{ Params: { boardId: string; clueId: string } }>(
         "/api/boards/:boardId/clues/:clueId",
         async (request, reply) => {
-            const boardId = requireEditor(
+            const boardId = await requireOwner(
                 request,
                 reply,
                 request.params.boardId,

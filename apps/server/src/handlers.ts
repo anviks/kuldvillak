@@ -1,4 +1,5 @@
-import type { Server, Socket } from "socket.io";
+import type { DefaultEventsMap, Server, Socket } from "socket.io";
+import type { Identity } from "./auth";
 import {
     AwardInput,
     CreateRoomInput,
@@ -20,8 +21,23 @@ import {
     type RoomRegistry,
 } from "./rooms";
 
-type TypedServer = Server<ClientToServerEvents, ServerToClientEvents>;
-type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
+/** Resolved once per connection; null for players, who never sign in. */
+export interface SocketData {
+    identity: Identity | null;
+}
+
+type TypedServer = Server<
+    ClientToServerEvents,
+    ServerToClientEvents,
+    DefaultEventsMap,
+    SocketData
+>;
+type TypedSocket = Socket<
+    ClientToServerEvents,
+    ServerToClientEvents,
+    DefaultEventsMap,
+    SocketData
+>;
 
 const OK = { ok: true } as const;
 const fail = (error: string): Err => ({ ok: false, error });
@@ -49,7 +65,7 @@ function reply<T>(cb: unknown, payload: T): void {
 export function registerHandlers(
     io: TypedServer,
     registry: RoomRegistry,
-    loadBoard: (boardId: string) => Board | null,
+    loadBoard: (boardId: string, email: string) => Board | null,
 ): void {
     /**
      * Releases every room this socket is attached to, in any role.
@@ -104,7 +120,11 @@ export function registerHandlers(
             const parsed = CreateRoomInput.safeParse(input);
             if (!parsed.success) return reply(cb, fail("Vigane päring"));
 
-            const board = loadBoard(parsed.data.boardId);
+            // Hosting needs a signed-in user; joining and buzzing never do.
+            const identity = socket.data.identity;
+            if (!identity) return reply(cb, fail("Logi sisse"));
+
+            const board = loadBoard(parsed.data.boardId, identity.email);
             if (!board) return reply(cb, fail("Tabelit ei leitud"));
 
             detachFromRooms(socket);

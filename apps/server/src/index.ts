@@ -4,26 +4,54 @@ import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { Server } from "socket.io";
+import type { DefaultEventsMap } from "socket.io";
 import type {
     ClientToServerEvents,
     ServerToClientEvents,
 } from "@kuldvillak/shared";
+import { cloudflareAccessAuth, devAuth, type Authenticator } from "./auth";
 import { createDb } from "./db";
-import { ensureDemoBoard, getBoard } from "./boards-repo";
+import { ensureDemoBoard, getBoard, getBoardOwner } from "./boards-repo";
 import { registerBoardRoutes } from "./routes/boards";
-import { registerHandlers } from "./handlers";
+import { registerHandlers, type SocketData } from "./handlers";
 import { RoomRegistry } from "./rooms";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const WEB_DIST = join(here, "../../web/dist");
 const DEFAULT_DB_PATH = join(here, "../data/kuldvillak.db");
 
+/**
+ * Cloudflare Access when it is configured, the development stand-in otherwise
+ * -- but never the stand-in in production, where a missing configuration would
+ * silently treat every visitor as a signed-in user. Failing to boot is the
+ * only safe response to that.
+ */
+function resolveAuthenticator(): Authenticator {
+    const teamDomain = process.env.CF_ACCESS_TEAM_DOMAIN;
+    const audience = process.env.CF_ACCESS_AUD;
+    if (teamDomain && audience) {
+        return cloudflareAccessAuth({ teamDomain, audience });
+    }
+    if (process.env.NODE_ENV === "production") {
+        throw new Error(
+            "Refusing to start: CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD must be set in production. " +
+                "Without them every visitor would be treated as signed in.",
+        );
+    }
+    return devAuth();
+}
+
 export interface BuiltServer {
     // FastifyInstance rather than ReturnType<typeof Fastify>: the latter
     // resolves through an overloaded signature and loses the typing on
     // inject(), which silently degrades every test assertion to `any`.
     app: FastifyInstance;
-    io: Server<ClientToServerEvents, ServerToClientEvents>;
+    io: Server<
+        ClientToServerEvents,
+        ServerToClientEvents,
+        DefaultEventsMap,
+        SocketData
+    >;
     registry: RoomRegistry;
     /** Seeded on first run so a fresh clone is playable without authoring. */
     demoBoardId: string;
@@ -31,7 +59,12 @@ export interface BuiltServer {
 }
 
 export async function buildServer(
-    opts: { logger?: boolean; databasePath?: string } = {},
+    opts: {
+        logger?: boolean;
+        databasePath?: string;
+        /** Injected by tests so identities can be controlled directly. */
+        authenticator?: Authenticator;
+    } = {},
 ): Promise<BuiltServer> {
     const app = Fastify({ logger: opts.logger ?? false });
     const registry = new RoomRegistry();
@@ -39,9 +72,10 @@ export async function buildServer(
         opts.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DB_PATH,
     );
     const demoBoardId = ensureDemoBoard(db);
+    const auth = opts.authenticator ?? resolveAuthenticator();
 
     app.get("/health", async () => ({ ok: true, rooms: registry.size }));
-    registerBoardRoutes(app, db);
+    registerBoardRoutes(app, db, auth);
 
     // In production the API and the built Vue app are one origin behind one
     // hostname, so there is no CORS to configure and no second process to run.
@@ -58,22 +92,37 @@ export async function buildServer(
         });
     }
 
-    const io = new Server<ClientToServerEvents, ServerToClientEvents>(
-        app.server,
-        {
-            // Default pingInterval is 25s, comfortably inside Cloudflare's 100s
-            // idle cutoff for proxied WebSockets. Do not disable the heartbeat.
-            serveClient: false,
-            cors:
-                process.env.NODE_ENV === "production"
-                    ? undefined
-                    : { origin: true },
-        },
-    );
+    const io = new Server<
+        ClientToServerEvents,
+        ServerToClientEvents,
+        DefaultEventsMap,
+        SocketData
+    >(app.server, {
+        // Default pingInterval is 25s, comfortably inside Cloudflare's 100s
+        // idle cutoff for proxied WebSockets. Do not disable the heartbeat.
+        serveClient: false,
+        cors:
+            process.env.NODE_ENV === "production"
+                ? undefined
+                : { origin: true },
+    });
+
+    // Identity is resolved once per connection rather than per event. Players
+    // connect without one and must keep working: only hosting needs a user.
+    io.use(async (socket, next) => {
+        socket.data.identity = await auth(socket.handshake.headers);
+        next();
+    });
 
     // Rooms are snapshots of a board taken at creation, so later edits to the
     // board cannot mutate a game already in progress.
-    registerHandlers(io, registry, (boardId) => getBoard(db, boardId));
+    registerHandlers(io, registry, (boardId, email) => {
+        const owner = getBoardOwner(db, boardId);
+        if (!owner) return null;
+        // Your own board, or the ownerless public sample.
+        if (owner.ownerId !== null && owner.ownerId !== email) return null;
+        return getBoard(db, boardId);
+    });
     registry.startSweeper();
 
     return {
