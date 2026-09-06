@@ -5,6 +5,7 @@ import { useGameStore } from "../stores/game";
 import type { PublicClue } from "@kuldvillak/shared";
 import { loadHostToken } from "../identity";
 import {
+    advanceRound,
     award,
     closeClue,
     endGame,
@@ -97,6 +98,12 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                 >
                     {{ code }}
                 </p>
+                <p
+                    v-if="game.roundLabel"
+                    class="text-xs tracking-widest text-white/40 uppercase"
+                >
+                    {{ game.roundLabel }}
+                </p>
             </div>
             <div class="flex items-center gap-4">
                 <a
@@ -136,6 +143,39 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                     @click="run(startGame)"
                 >
                     Alusta mängu ({{ game.players.length }} mängijat)
+                </button>
+            </section>
+
+            <!-- Between rounds: scores, then the host moves it on. -->
+            <section
+                v-else-if="game.atRoundBreak"
+                class="space-y-4 rounded-2xl bg-villak-deep p-6"
+            >
+                <p class="text-2xl font-black text-villak-gold">
+                    {{ game.roundLabel }} läbi
+                </p>
+                <ol class="space-y-2">
+                    <li
+                        v-for="(row, i) in game.standings"
+                        :key="row.player.id"
+                        class="flex items-center gap-4 rounded-xl bg-white/5 px-4 py-3"
+                    >
+                        <span class="w-6 font-black opacity-50">{{
+                            i + 1
+                        }}</span>
+                        <span class="flex-1 font-semibold">
+                            {{ row.player.name }}
+                        </span>
+                        <span class="font-mono font-black">
+                            {{ row.player.score }}
+                        </span>
+                    </li>
+                </ol>
+                <button
+                    class="tap rounded-xl bg-villak-gold px-6 py-3 font-bold text-villak-ink"
+                    @click="run(advanceRound)"
+                >
+                    Alusta {{ game.state.round + 2 }}. vooru
                 </button>
             </section>
 

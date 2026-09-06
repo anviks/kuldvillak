@@ -134,6 +134,33 @@ watch(
                 </ul>
             </section>
 
+            <!-- A pause between rounds, so the room can read the scores. -->
+            <section
+                v-else-if="game.atRoundBreak"
+                class="m-auto w-full max-w-3xl text-center"
+            >
+                <p class="text-5xl font-black text-villak-gold">
+                    {{ game.roundLabel }} läbi
+                </p>
+                <ol class="mt-12 space-y-3">
+                    <li
+                        v-for="(row, i) in game.standings"
+                        :key="row.player.id"
+                        class="flex items-center gap-6 rounded-2xl bg-villak-deep px-8 py-5"
+                    >
+                        <span class="w-10 text-3xl font-black opacity-50">
+                            {{ i + 1 }}
+                        </span>
+                        <span class="flex-1 text-left text-4xl font-bold">
+                            {{ row.player.name }}
+                        </span>
+                        <span class="text-4xl font-black">
+                            {{ row.player.score }}
+                        </span>
+                    </li>
+                </ol>
+            </section>
+
             <!-- Where the game actually ends, for everyone at once. -->
             <section
                 v-else-if="game.finished"

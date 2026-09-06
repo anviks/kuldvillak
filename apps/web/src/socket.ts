@@ -73,6 +73,9 @@ export const startTiebreak = (
         socket.emit("startTiebreak", { question, answer }, resolve),
     );
 
+export const advanceRound = (): Promise<ActionResult> =>
+    new Promise((resolve) => socket.emit("advanceRound", resolve));
+
 export const endGame = (): Promise<ActionResult> =>
     new Promise((resolve) => socket.emit("endGame", resolve));
 

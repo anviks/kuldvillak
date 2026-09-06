@@ -1162,7 +1162,11 @@ describe("two rounds", () => {
 
         // It is the top clue of its own category, so only the round check
         // stands between it and being opened a round early.
-        expect(state.categories.some((c) => c.round === 1)).toBe(false);
+        expect(state.round).toBe(0);
+        const visible = state.categories.flatMap((c) =>
+            c.clues.map((clue) => clue.id),
+        );
+        expect(visible).not.toContain(secondRoundClue.id);
         const res = await host.ask("openClue", {
             clueId: secondRoundClue.id,
         });

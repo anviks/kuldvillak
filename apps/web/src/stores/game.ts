@@ -66,6 +66,13 @@ export const useGameStore = defineStore("game", () => {
     );
 
     const finished = computed(() => state.value?.phase === "finished");
+    const atRoundBreak = computed(() => state.value?.phase === "roundBreak");
+    /** Shown only when a board actually has more than one round. */
+    const roundLabel = computed(() =>
+        (state.value?.roundCount ?? 1) > 1
+            ? `${(state.value?.round ?? 0) + 1}. voor`
+            : null,
+    );
 
     function reset() {
         state.value = null;
@@ -88,6 +95,8 @@ export const useGameStore = defineStore("game", () => {
         controlPlayer,
         standings,
         finished,
+        atRoundBreak,
+        roundLabel,
         reset,
         setError,
     };

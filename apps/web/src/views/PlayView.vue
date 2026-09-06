@@ -176,6 +176,7 @@ onBeforeUnmount(tap.cancel);
             >
                 <span class="text-5xl font-black uppercase tracking-tight">
                     <template v-if="game.finished">Mäng läbi</template>
+                    <template v-else-if="game.atRoundBreak">Vaheaeg</template>
                     <template v-else-if="iHaveTheBuzzer">Sina vastad!</template>
                     <template v-else-if="lockedOut">Blokeeritud</template>
                     <template v-else-if="armed">Vajuta!</template>
@@ -190,6 +191,13 @@ onBeforeUnmount(tap.cancel);
                             ? "Sina võitsid!"
                             : `Sinu tulemus: ${me?.score ?? 0}`
                     }}
+                </span>
+                <span
+                    v-else-if="game.atRoundBreak"
+                    class="mt-3 text-lg font-medium"
+                >
+                    {{ game.roundLabel }} läbi — sinu tulemus:
+                    {{ me?.score ?? 0 }}
                 </span>
                 <span
                     v-else-if="game.phase === 'lobby'"
