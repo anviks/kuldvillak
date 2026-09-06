@@ -8,34 +8,77 @@ import type {
     ClientToServerEvents,
     ServerToClientEvents,
 } from "@kuldvillak/shared";
-import { cloudflareAccessAuth, devAuth, type Authenticator } from "./auth";
+import { devAuth, sessionAuth, type Authenticator } from "./auth";
 import { DEFAULT_DB_PATH, WEB_DIST } from "./paths";
-import { createDb } from "./db";
+import { createDb, type Db } from "./db";
+import { emailAllowList, OidcClient, type OidcConfig } from "./oidc";
+import { registerAuthRoutes } from "./routes/auth";
+import { sweepExpired } from "./sessions";
 import { getBoard, getBoardOwner, reseedSampleBoard } from "./boards-repo";
 import { registerBoardRoutes } from "./routes/boards";
 import { registerHandlers, type SocketData } from "./handlers";
 import { deleteRoom, loadRooms, saveRoom } from "./rooms-store";
 import { RoomRegistry } from "./rooms";
 
+/** The identity provider from the environment, or null if none is configured. */
+function resolveOidc(): OidcConfig | null {
+    const issuer = process.env.OIDC_ISSUER;
+    const clientId = process.env.OIDC_CLIENT_ID;
+    const clientSecret = process.env.OIDC_CLIENT_SECRET;
+    const publicUrl = process.env.PUBLIC_URL;
+    if (!issuer || !clientId || !clientSecret || !publicUrl) return null;
+
+    return {
+        issuer,
+        clientId,
+        clientSecret,
+        // Must match the redirect URI registered with the provider exactly.
+        redirectUri: new URL("/api/auth/callback", publicUrl).toString(),
+    };
+}
+
 /**
- * Cloudflare Access when it is configured, the development stand-in otherwise
- * -- but never the stand-in in production, where a missing configuration would
- * silently treat every visitor as a signed-in user. Failing to boot is the
- * only safe response to that.
+ * Real sign-in when a provider is configured, the development stand-in
+ * otherwise -- but never the stand-in in production, where a missing
+ * configuration would silently treat every visitor as a signed-in user.
+ * Failing to boot is the only safe response to that.
  */
-function resolveAuthenticator(): Authenticator {
-    const teamDomain = process.env.CF_ACCESS_TEAM_DOMAIN;
-    const audience = process.env.CF_ACCESS_AUD;
-    if (teamDomain && audience) {
-        return cloudflareAccessAuth({ teamDomain, audience });
+function resolveAuth(
+    db: Db,
+    opts: { oidc?: OidcConfig; allowedEmails?: string[] },
+): {
+    auth: Authenticator;
+    client: OidcClient | null;
+    isAllowed: (email: string) => boolean;
+} {
+    const config = opts.oidc ?? resolveOidc();
+    const allowList = emailAllowList(
+        opts.allowedEmails?.join(",") ?? process.env.AUTH_ALLOWED_EMAILS,
+    );
+    const isAllowed = (email: string) => allowList.allows(email);
+
+    if (config) {
+        // A provider with nobody allowed through it locks the owner out of
+        // their own boards, which is worth saying now rather than at 3am.
+        if (allowList.size === 0) {
+            throw new Error(
+                "Refusing to start: AUTH_ALLOWED_EMAILS is empty, so nobody could sign in.",
+            );
+        }
+        return {
+            auth: sessionAuth(db),
+            client: new OidcClient(config),
+            isAllowed,
+        };
     }
+
     if (process.env.NODE_ENV === "production") {
         throw new Error(
-            "Refusing to start: CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD must be set in production. " +
-                "Without them every visitor would be treated as signed in.",
+            "Refusing to start: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET and PUBLIC_URL " +
+                "must be set in production. Without them every visitor would be treated as signed in.",
         );
     }
-    return devAuth();
+    return { auth: devAuth(), client: null, isAllowed };
 }
 
 export interface BuiltServer {
@@ -61,6 +104,9 @@ export async function buildServer(
         databasePath?: string;
         /** Injected by tests so identities can be controlled directly. */
         authenticator?: Authenticator;
+        /** Injected by tests, which stand up their own identity provider. */
+        oidc?: OidcConfig;
+        allowedEmails?: string[];
     } = {},
 ): Promise<BuiltServer> {
     const app = Fastify({ logger: opts.logger ?? false });
@@ -69,9 +115,20 @@ export async function buildServer(
         opts.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DB_PATH,
     );
     const demoBoardId = reseedSampleBoard(db);
-    const auth = opts.authenticator ?? resolveAuthenticator();
+
+    const resolved = resolveAuth(db, opts);
+    const auth = opts.authenticator ?? resolved.auth;
+    // Left over from a previous run, and nobody is coming back for them.
+    sweepExpired(db);
 
     app.get("/health", async () => ({ ok: true, rooms: registry.size }));
+    registerAuthRoutes(app, db, {
+        client: resolved.client,
+        isAllowed: resolved.isAllowed,
+        // A cookie marked Secure is never sent over the plain HTTP the dev
+        // server speaks, so it would simply vanish.
+        secureCookies: process.env.NODE_ENV === "production",
+    });
     registerBoardRoutes(app, db, auth);
 
     // In production the API and the built Vue app are one origin behind one
