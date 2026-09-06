@@ -7,6 +7,8 @@ import {
     type Board,
     type Category,
     type Clue,
+    type FinalResult,
+    type FinalState,
     type GameState,
     type Phase,
 } from "@kuldvillak/shared";
@@ -60,6 +62,18 @@ export interface Room {
     } | null;
     /** Set when a tiebreaker has been won, overriding the score comparison. */
     tiebreakWinner: string | null;
+    /** The final round in progress; null when the board has none. */
+    final: {
+        /** Positive scores when the round began; nobody else plays. */
+        participants: string[];
+        /** Reveal order, fixed when the round began: lowest score first. */
+        order: string[];
+        wagers: Record<string, number>;
+        answers: Record<string, string>;
+        /** Whose answer is on screen right now. */
+        revealing: string | null;
+        results: FinalResult[];
+    } | null;
     /** Socket ids of attached tabloo screens. */
     watchers: Set<string>;
     /** Clue ids already played. */
@@ -136,7 +150,79 @@ export function winnersOf(room: Room): string[] {
     return players.filter((p) => p.score === best).map((p) => p.id);
 }
 
-export function serialize(room: Room, isHost: boolean): GameState {
+/** Who may play the final round: a positive score is something to wager. */
+export function finalParticipants(room: Room): string[] {
+    return [...room.players.values()]
+        .filter((p) => p.score > 0)
+        .map((p) => p.id);
+}
+
+/** Reveal order, lowest score first, so the leader is last. */
+export function finalOrder(room: Room, participants: string[]): string[] {
+    return [...participants].sort(
+        (a, b) =>
+            (room.players.get(a)?.score ?? 0) -
+            (room.players.get(b)?.score ?? 0),
+    );
+}
+
+export function hasFinal(room: Room): boolean {
+    return room.board.final !== null;
+}
+
+/** The most a player may risk: everything they have, and no more. */
+export function wagerCeiling(room: Room, playerId: string): number {
+    return Math.max(0, room.players.get(playerId)?.score ?? 0);
+}
+
+function serializeFinal(
+    room: Room,
+    opts: { isHost: boolean; viewerId: string | null },
+): FinalState | null {
+    const final = room.final;
+    const clue = room.board.final;
+    if (!final || !clue) return null;
+
+    const everyoneJudged = final.results.length >= final.order.length;
+    // The question stays hidden until the clue is opened, or wagers would be
+    // placed knowing it.
+    const questionVisible = room.phase !== "finalWager";
+
+    return {
+        category: clue.category,
+        question: questionVisible ? clue.question : null,
+        answer: opts.isHost || everyoneJudged ? clue.answer : null,
+        participants: final.participants,
+        submittedWager: Object.keys(final.wagers),
+        submittedAnswer: Object.keys(final.answers),
+        revealing: final.revealing,
+        // Revealing is the moment these stop being private -- the host cannot
+        // judge an answer it cannot see.
+        revealingWager: final.revealing
+            ? (final.wagers[final.revealing] ?? 0)
+            : null,
+        revealingAnswer: final.revealing
+            ? (final.answers[final.revealing] ?? "")
+            : null,
+        results: final.results,
+        myWager: opts.viewerId ? (final.wagers[opts.viewerId] ?? null) : null,
+        myAnswer: opts.viewerId ? (final.answers[opts.viewerId] ?? null) : null,
+    };
+}
+
+/**
+ * A room as one viewer may see it.
+ *
+ * Until the final round every viewer of a given kind saw the same thing, but
+ * wagers and answers are private, so a snapshot now belongs to a viewer rather
+ * than to a category of viewer.
+ */
+export function serialize(
+    room: Room,
+    opts: { isHost?: boolean; viewerId?: string | null } = {},
+): GameState {
+    const isHost = opts.isHost ?? false;
+    const viewerId = opts.viewerId ?? null;
     let activeClue: ActiveClue | null = null;
     if (room.tiebreak) {
         activeClue = {
@@ -197,6 +283,7 @@ export function serialize(room: Room, isHost: boolean): GameState {
         round: room.round,
         roundCount: roundCount(room.board),
         tiebreak: room.tiebreak !== null,
+        final: serializeFinal(room, { isHost, viewerId }),
         winnerIds: room.phase === "finished" ? winnersOf(room) : [],
         answerRevealed: room.answerRevealed,
         screenConnected: room.watchers.size > 0,
@@ -234,6 +321,7 @@ export class RoomRegistry {
             answerRevealed: false,
             tiebreak: null,
             tiebreakWinner: null,
+            final: null,
             watchers: new Set(),
             used: new Set(),
             lastActivity: Date.now(),

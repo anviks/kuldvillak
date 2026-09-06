@@ -4,7 +4,11 @@
  */
 import { z } from "zod";
 import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH } from "./game";
-import { StartTiebreakInput } from "./boards";
+import {
+    StartTiebreakInput,
+    SubmitFinalAnswerInput,
+    SubmitWagerInput,
+} from "./boards";
 import type { GameState } from "./game";
 
 const roomCode = z.string().trim().toUpperCase().length(ROOM_CODE_LENGTH);
@@ -84,6 +88,19 @@ export interface ClientToServerEvents {
     resetBuzzer: (cb: (res: ActionResult) => void) => void;
     /** Moves into the next round once the current one is played out. */
     advanceRound: (cb: (res: ActionResult) => void) => void;
+    /** Players, during the final round. */
+    submitWager: (
+        input: SubmitWagerInput,
+        cb: (res: ActionResult) => void,
+    ) => void;
+    submitFinalAnswer: (
+        input: SubmitFinalAnswerInput,
+        cb: (res: ActionResult) => void,
+    ) => void;
+    /** Host, stepping the final round along. */
+    openFinalClue: (cb: (res: ActionResult) => void) => void;
+    revealNextFinal: (cb: (res: ActionResult) => void) => void;
+    judgeFinal: (input: AwardInput, cb: (res: ActionResult) => void) => void;
     /** Stops the game early; it otherwise ends when the last clue is judged. */
     endGame: (cb: (res: ActionResult) => void) => void;
     /** Settles a shared top score with one extra clue, typed by the host. */

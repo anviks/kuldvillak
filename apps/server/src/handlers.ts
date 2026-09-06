@@ -8,6 +8,8 @@ import {
     OpenClueInput,
     RejoinInput,
     StartTiebreakInput,
+    SubmitFinalAnswerInput,
+    SubmitWagerInput,
     type Board,
     type ClientToServerEvents,
     type Err,
@@ -16,10 +18,14 @@ import {
 import {
     findClue,
     firstPlayerId,
+    finalOrder,
+    finalParticipants,
+    hasFinal,
     hasNextRound,
     isRoundExhausted,
     lastPlaceId,
     nextClueId,
+    wagerCeiling,
     winnersOf,
     serialize,
     type Room,
@@ -56,10 +62,26 @@ const hostChannel = (code: string) => `host:${code}`;
  * overlapping on the host's own socket.
  */
 export function broadcast(io: TypedServer, room: Room): void {
-    io.to(roomChannel(room.code))
-        .except(hostChannel(room.code))
-        .emit("state", serialize(room, false));
-    io.to(hostChannel(room.code)).emit("state", serialize(room, true));
+    io.to(hostChannel(room.code)).emit(
+        "state",
+        serialize(room, { isHost: true }),
+    );
+
+    // Each player gets their own snapshot: during the final round a wager and
+    // an answer belong to one person until the host reveals them.
+    for (const player of room.players.values()) {
+        if (player.socketId) {
+            io.to(player.socketId).emit(
+                "state",
+                serialize(room, { viewerId: player.id }),
+            );
+        }
+    }
+
+    // Attached screens see the public view, with nothing private in it.
+    for (const watcher of room.watchers) {
+        io.to(watcher).emit("state", serialize(room));
+    }
 }
 
 /** Ack callbacks are optional on the wire, so never call one blindly. */
@@ -88,7 +110,10 @@ export function registerHandlers(
             // A round that is played out pauses rather than rolling straight
             // on: the room wants a moment with the scores, and the board
             // should not change under an argument about the last answer.
-            room.phase = hasNextRound(room) ? "roundBreak" : "finished";
+            room.phase =
+                hasNextRound(room) || hasFinal(room)
+                    ? "roundBreak"
+                    : "finished";
         }
     }
 
@@ -445,15 +470,152 @@ export function registerHandlers(
                 return reply(cb, fail("Voor pole veel läbi"));
             }
 
-            room.round += 1;
-            room.phase = "board";
             room.activeClueId = null;
             room.lockedBy = null;
             room.lockedOut.clear();
             room.answerRevealed = false;
-            // The trailing player picks first: that is what the doubled values
-            // are for.
-            room.control = lastPlaceId(room);
+
+            if (hasNextRound(room)) {
+                room.round += 1;
+                room.phase = "board";
+                // The trailing player picks first: that is what the doubled
+                // values are for.
+                room.control = lastPlaceId(room);
+            } else {
+                // Only a positive score is worth wagering, so anyone at or
+                // below zero sits the final out with their score frozen.
+                const participants = finalParticipants(room);
+                room.final = {
+                    participants,
+                    order: finalOrder(room, participants),
+                    wagers: {},
+                    answers: {},
+                    revealing: null,
+                    results: [],
+                };
+                room.phase = "finalWager";
+                room.control = null;
+            }
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            push(room);
+        });
+
+        socket.on("submitWager", (input, cb) => {
+            const found = registry.findBySocket(socket.id);
+            if (!found) return reply(cb, fail("Sa pole mängus"));
+            const { room, player } = found;
+
+            if (room.phase !== "finalWager" || !room.final) {
+                return reply(cb, fail("Panuseid ei oodata"));
+            }
+            if (!room.final.participants.includes(player.id)) {
+                return reply(cb, fail("Sa ei osale finaalis"));
+            }
+
+            const parsed = SubmitWagerInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane panus"));
+            if (parsed.data.amount > wagerCeiling(room, player.id)) {
+                return reply(cb, fail("Panus ületab sinu punktisumma"));
+            }
+
+            room.final.wagers[player.id] = parsed.data.amount;
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            push(room);
+        });
+
+        socket.on("submitFinalAnswer", (input, cb) => {
+            const found = registry.findBySocket(socket.id);
+            if (!found) return reply(cb, fail("Sa pole mängus"));
+            const { room, player } = found;
+
+            if (room.phase !== "finalClue" || !room.final) {
+                return reply(cb, fail("Vastuseid ei oodata"));
+            }
+            if (!room.final.participants.includes(player.id)) {
+                return reply(cb, fail("Sa ei osale finaalis"));
+            }
+
+            const parsed = SubmitFinalAnswerInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane vastus"));
+
+            room.final.answers[player.id] = parsed.data.text;
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            push(room);
+        });
+
+        socket.on("openFinalClue", (cb) => {
+            const room = asHost();
+            if (!room) return reply(cb, fail("Ainult juht saab finaali avada"));
+            if (room.phase !== "finalWager") {
+                return reply(cb, fail("Panused pole veel tehtud"));
+            }
+
+            // Anyone who did not wager is treated as having wagered nothing,
+            // so a missing phone cannot stall the round.
+            for (const id of room.final!.participants) {
+                room.final!.wagers[id] ??= 0;
+            }
+            room.phase = "finalClue";
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            push(room);
+        });
+
+        socket.on("revealNextFinal", (cb) => {
+            const room = asHost();
+            if (!room || !room.final) {
+                return reply(cb, fail("Finaal pole pooleli"));
+            }
+            if (room.phase !== "finalClue" && room.phase !== "finalReveal") {
+                return reply(cb, fail("Vastuseid pole veel"));
+            }
+            if (room.final.revealing) {
+                return reply(cb, fail("Praegune vastus on veel hindamata"));
+            }
+
+            const judged = new Set(room.final.results.map((r) => r.playerId));
+            const next = room.final.order.find((id) => !judged.has(id));
+            if (!next) return reply(cb, fail("Kõik vastused on näidatud"));
+
+            room.final.revealing = next;
+            room.phase = "finalReveal";
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            push(room);
+        });
+
+        socket.on("judgeFinal", (input, cb) => {
+            const room = asHost();
+            if (!room) return reply(cb, fail("Ainult juht saab hinnata"));
+            if (room.phase !== "finalReveal" || !room.final?.revealing) {
+                return reply(cb, fail("Ükski vastus pole näidatud"));
+            }
+
+            const parsed = AwardInput.safeParse(input);
+            if (!parsed.success) return reply(cb, fail("Vigane päring"));
+
+            const playerId = room.final.revealing;
+            const wager = room.final.wagers[playerId] ?? 0;
+            const player = room.players.get(playerId);
+            if (player) {
+                player.score += parsed.data.correct ? wager : -wager;
+            }
+            room.final.results.push({
+                playerId,
+                wager,
+                answer: room.final.answers[playerId] ?? "",
+                correct: parsed.data.correct,
+            });
+            room.final.revealing = null;
+
+            // The leader is revealed last, so the game turns on the final card.
+            room.phase =
+                room.final.results.length >= room.final.order.length
+                    ? "finished"
+                    : "finalClue";
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);

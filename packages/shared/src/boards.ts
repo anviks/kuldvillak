@@ -105,3 +105,13 @@ export const UpdateFinalInput = z.object({
     answer: z.string().max(MAX_CLUE_TEXT_LENGTH),
 });
 export type UpdateFinalInput = z.infer<typeof UpdateFinalInput>;
+
+export const SubmitWagerInput = z.object({
+    amount: z.number().int().min(0),
+});
+export type SubmitWagerInput = z.infer<typeof SubmitWagerInput>;
+
+export const SubmitFinalAnswerInput = z.object({
+    text: z.string().trim().max(MAX_CLUE_TEXT_LENGTH),
+});
+export type SubmitFinalAnswerInput = z.infer<typeof SubmitFinalAnswerInput>;

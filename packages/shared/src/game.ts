@@ -18,7 +18,18 @@
  * guard that makes the race safe -- see resolveBuzz in the server.
  */
 export type Phase =
-    "lobby" | "board" | "clueOpen" | "locked" | "roundBreak" | "finished";
+    | "lobby"
+    | "board"
+    | "clueOpen"
+    | "locked"
+    | "roundBreak"
+    /** Wagers are placed knowing only the category. */
+    | "finalWager"
+    /** The clue is out; answers are being written. */
+    | "finalClue"
+    /** Answers are being shown and judged, one at a time. */
+    | "finalReveal"
+    | "finished";
 
 /** Ambiguous glyphs are omitted: no I/1, no O/0. Codes get read aloud. */
 export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -96,6 +107,40 @@ export interface ActiveClue {
     answer?: string;
 }
 
+/** One player's final round, as far as the viewer is allowed to see it. */
+export interface FinalResult {
+    playerId: string;
+    wager: number;
+    answer: string;
+    correct: boolean;
+}
+
+/**
+ * The final round as a viewer sees it. Wagers and answers are private until
+ * the host reveals them, so this carries who has submitted rather than what.
+ */
+export interface FinalState {
+    category: string;
+    /** Hidden until the clue is opened, so nobody wagers knowing it. */
+    question: string | null;
+    /** Host always; everyone else once every answer has been judged. */
+    answer: string | null;
+    /** Who is playing: only those with a positive score when it began. */
+    participants: string[];
+    submittedWager: string[];
+    submittedAnswer: string[];
+    /** Whose answer is on screen right now, and what it was. */
+    revealing: string | null;
+    /** Populated only while that answer is being shown; private before then. */
+    revealingWager: number | null;
+    revealingAnswer: string | null;
+    /** Judged so far, in reveal order. */
+    results: FinalResult[];
+    /** The viewer's own submissions, so a reload does not lose them. */
+    myWager: number | null;
+    myAnswer: string | null;
+}
+
 /**
  * Full room snapshot. The server broadcasts one of these on every change
  * rather than diffing: rooms are tiny, and it removes any possibility of a
@@ -130,6 +175,8 @@ export interface GameState {
      * true -- a hint that cannot tell is a hint that nags.
      */
     screenConnected: boolean;
+    /** Set once the final round begins; null when a board has none. */
+    final: FinalState | null;
     /** Which round is being played, and how many the board has. */
     round: number;
     roundCount: number;

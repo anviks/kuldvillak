@@ -22,6 +22,7 @@ interface PersistedRoom {
     answerRevealed: boolean;
     tiebreak: Room["tiebreak"];
     tiebreakWinner: string | null;
+    final: Room["final"];
     used: string[];
     players: { id: string; name: string; score: number; token: string }[];
     lastActivity: number;
@@ -41,6 +42,7 @@ function serialize(room: Room): PersistedRoom {
         answerRevealed: room.answerRevealed,
         tiebreak: room.tiebreak,
         tiebreakWinner: room.tiebreakWinner,
+        final: room.final,
         used: [...room.used],
         players: [...room.players.values()].map((p) => ({
             id: p.id,
@@ -79,6 +81,8 @@ function deserialize(saved: PersistedRoom): Room {
         // Older rows predate the tiebreaker; absent means there wasn't one.
         tiebreak: saved.tiebreak ?? null,
         tiebreakWinner: saved.tiebreakWinner ?? null,
+        // Rows written before the final round existed had none.
+        final: saved.final ?? null,
         used: new Set(saved.used),
         watchers: new Set(),
         lastActivity: saved.lastActivity,

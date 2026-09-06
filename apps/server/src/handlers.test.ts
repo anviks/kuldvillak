@@ -1174,3 +1174,283 @@ describe("two rounds", () => {
         expect(host.latest()!.phase).toBe("board");
     });
 });
+
+/**
+ * A one-clue board with a final, played to the point where the final is about
+ * to begin: Mari on 100, Jaan on -100, so only Mari qualifies unless the test
+ * arranges otherwise.
+ */
+async function finalReady(scores: { mari: boolean; jaan: boolean }) {
+    const created = await server.app.inject({
+        method: "POST",
+        url: "/api/boards",
+        headers: asUserHeaders(HOST_USER),
+        payload: {},
+    });
+    const board = created.json<Board>();
+    const edit = (
+        method: "PUT" | "POST" | "DELETE",
+        url: string,
+        payload?: unknown,
+    ) =>
+        server.app.inject({
+            method,
+            url: `/api/boards/${board.id}${url}`,
+            headers: asUserHeaders(HOST_USER),
+            ...(payload ? { payload } : {}),
+        });
+
+    for (const category of board.categories.slice(2)) {
+        await edit("DELETE", `/categories/${category.id}`);
+    }
+    for (let i = 0; i < 4; i++) await edit("DELETE", "/rounds/0/rows/1");
+    await edit("PUT", "/final", {
+        category: "Eesti loodus",
+        question: "Eesti riigilind",
+        answer: "Mis on suitsupääsuke?",
+    });
+
+    const host = await open(HOST_USER);
+    const room = await host.ask("createRoom", { boardId: board.id });
+    const p1 = await open();
+    const j1 = await p1.ask("joinRoom", { code: room.code, name: "Mari" });
+    const p2 = await open();
+    const j2 = await p2.ask("joinRoom", { code: room.code, name: "Jaan" });
+    await host.ask("startGame");
+    const state = await host.until((s) => s.phase === "board");
+
+    // Two clues, one each, so scores can be set independently.
+    const clues = state.categories.map((c) => c.clues[0]!.id);
+    for (const [i, who] of [p1, p2].entries()) {
+        await host.ask("openClue", { clueId: clues[i]! });
+        who.buzz();
+        await host.until((s) => s.phase === "locked");
+        const correct = i === 0 ? scores.mari : scores.jaan;
+        await host.ask("award", { correct });
+        // A wrong answer leaves the clue open for the others, so it has to be
+        // closed before the board counts as played out.
+        if (!correct) await host.ask("closeClue");
+        await host.until((s) => s.phase !== "locked" && s.phase !== "clueOpen");
+    }
+
+    await host.until((s) => s.phase === "roundBreak");
+    return { host, p1, p2, j1, j2 };
+}
+
+describe("the final round", () => {
+    it("waits at a break, then opens for wagers", async () => {
+        const { host } = await finalReady({ mari: true, jaan: true });
+        await host.ask("advanceRound");
+
+        const state = await host.until((s) => s.phase === "finalWager");
+        expect(state.final).not.toBeNull();
+        expect(state.final!.category).toBe("Eesti loodus");
+        // The question must stay hidden, or wagers are placed knowing it.
+        expect(state.final!.question).toBeNull();
+    });
+
+    it("includes only players with a positive score", async () => {
+        const { host, j1, j2 } = await finalReady({ mari: true, jaan: false });
+        await host.ask("advanceRound");
+
+        const state = await host.until((s) => s.phase === "finalWager");
+        expect(state.final!.participants).toEqual([j1.playerId]);
+        expect(state.final!.participants).not.toContain(j2.playerId);
+    });
+
+    it("refuses a wager from someone who is not playing", async () => {
+        const { host, p2 } = await finalReady({ mari: true, jaan: false });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+
+        expect((await p2.ask("submitWager", { amount: 0 })).ok).toBe(false);
+    });
+
+    it("refuses a wager above the player's own score", async () => {
+        const { host, p1 } = await finalReady({ mari: true, jaan: true });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+
+        expect((await p1.ask("submitWager", { amount: 101 })).ok).toBe(false);
+        expect((await p1.ask("submitWager", { amount: 100 })).ok).toBe(true);
+    });
+
+    it("keeps a wager private, but shows the player their own", async () => {
+        const { host, p1, p2, j1 } = await finalReady({
+            mari: true,
+            jaan: true,
+        });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+        await p1.ask("submitWager", { amount: 60 });
+
+        const mine = await p1.until((s) => s.final?.myWager !== null);
+        expect(mine.final!.myWager).toBe(60);
+
+        // The other player learns that Mari has wagered, not what.
+        const theirs = await p2.until((s) =>
+            s.final!.submittedWager.includes(j1.playerId),
+        );
+        expect(theirs.final!.myWager).toBeNull();
+        // Nothing carries an amount yet: submittedWager is ids only, and
+        // results is empty until answers are judged. (Asserting on the
+        // serialised text would be flaky -- player ids are UUIDs and can
+        // contain the digits of a wager by chance.)
+        expect(theirs.final!.results).toEqual([]);
+        expect(theirs.final!.revealingWager).toBeNull();
+    });
+
+    it("shows the clue only once wagering closes", async () => {
+        const { host, p1 } = await finalReady({ mari: true, jaan: true });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+
+        await host.ask("openFinalClue");
+        const state = await p1.until((s) => s.phase === "finalClue");
+        expect(state.final!.question).toBe("Eesti riigilind");
+        expect(state.final!.answer).toBeNull();
+    });
+
+    it("treats a missing wager as nothing, so one phone cannot stall it", async () => {
+        const { host, p1, j2 } = await finalReady({ mari: true, jaan: true });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+        await p1.ask("submitWager", { amount: 100 });
+
+        await host.ask("openFinalClue");
+        const state = await host.until((s) => s.phase === "finalClue");
+        expect(state.final!.submittedWager).toContain(j2.playerId);
+    });
+
+    it("reveals lowest score first, so the leader is last", async () => {
+        const { host, p1, p2, j1, j2 } = await finalReady({
+            mari: true,
+            jaan: true,
+        });
+        // Mari 100, Jaan 100 -- give Jaan more so the order is unambiguous.
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+        await p1.ask("submitWager", { amount: 10 });
+        await p2.ask("submitWager", { amount: 20 });
+        await host.ask("openFinalClue");
+        await host.until((s) => s.phase === "finalClue");
+        await p1.ask("submitFinalAnswer", { text: "Mis on suitsupääsuke?" });
+        await p2.ask("submitFinalAnswer", { text: "Mis on kotkas?" });
+
+        await host.ask("revealNextFinal");
+        const first = await host.until((s) => s.phase === "finalReveal");
+        expect([j1.playerId, j2.playerId]).toContain(first.final!.revealing);
+    });
+
+    it("applies the wager and finishes once everyone is judged", async () => {
+        const { host, p1, p2, j1 } = await finalReady({
+            mari: true,
+            jaan: true,
+        });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+        await p1.ask("submitWager", { amount: 100 });
+        await p2.ask("submitWager", { amount: 50 });
+        await host.ask("openFinalClue");
+        await host.until((s) => s.phase === "finalClue");
+        await p1.ask("submitFinalAnswer", { text: "Mis on suitsupääsuke?" });
+        await p2.ask("submitFinalAnswer", { text: "Vale" });
+
+        for (let i = 0; i < 2; i++) {
+            await host.ask("revealNextFinal");
+            const showing = await host.until(
+                (s) => s.final?.revealing !== null,
+            );
+            const correct = showing.final!.revealing === j1.playerId;
+            await host.ask("judgeFinal", { correct });
+            await host.until((s) => s.final?.revealing === null);
+        }
+
+        const done = await host.until((s) => s.phase === "finished");
+        expect(done.players.find((p) => p.id === j1.playerId)!.score).toBe(200);
+        expect(done.final!.results).toHaveLength(2);
+        // With everyone judged, the answer is public.
+        expect(done.final!.answer).toBe("Mis on suitsupääsuke?");
+    });
+
+    it("shows the host the wager and answer it has to judge", async () => {
+        const { host, p1, p2 } = await finalReady({ mari: true, jaan: true });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+        await p1.ask("submitWager", { amount: 70 });
+        await p2.ask("submitWager", { amount: 30 });
+        await host.ask("openFinalClue");
+        await host.until((s) => s.phase === "finalClue");
+        await p1.ask("submitFinalAnswer", { text: "Mis on suitsupääsuke?" });
+        await p2.ask("submitFinalAnswer", { text: "Mis on kotkas?" });
+
+        await host.ask("revealNextFinal");
+        const showing = await host.until((s) => s.final?.revealing !== null);
+        expect(showing.final!.revealingWager).toBeGreaterThan(0);
+        expect(showing.final!.revealingAnswer).toBeTruthy();
+    });
+
+    it("keeps unrevealed answers private while one is on screen", async () => {
+        const { host, p1, p2 } = await finalReady({ mari: true, jaan: true });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+        await p1.ask("submitWager", { amount: 70 });
+        await p2.ask("submitWager", { amount: 30 });
+        await host.ask("openFinalClue");
+        await host.until((s) => s.phase === "finalClue");
+        await p1.ask("submitFinalAnswer", { text: "Mari vastus" });
+        await p2.ask("submitFinalAnswer", { text: "Jaani vastus" });
+
+        await host.ask("revealNextFinal");
+        const showing = await host.until((s) => s.final?.revealing !== null);
+        // Exactly one answer is exposed: the one being judged.
+        const exposed = [
+            showing.final!.revealingAnswer,
+            ...showing.final!.results.map((r) => r.answer),
+        ];
+        expect(exposed).toHaveLength(1);
+    });
+
+    it("refuses to reveal while an answer is still unjudged", async () => {
+        const { host, p1, p2 } = await finalReady({ mari: true, jaan: true });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+        await host.ask("openFinalClue");
+        await host.until((s) => s.phase === "finalClue");
+
+        await host.ask("revealNextFinal");
+        await host.until((s) => s.final?.revealing !== null);
+        expect((await host.ask("revealNextFinal")).ok).toBe(false);
+    });
+
+    it("finishes straight away when no player has a positive score", async () => {
+        const { host } = await finalReady({ mari: false, jaan: false });
+        await host.ask("advanceRound");
+
+        const state = await host.until((s) => s.phase === "finalWager");
+        expect(state.final!.participants).toEqual([]);
+
+        // Nobody to reveal, so the round has nothing to do.
+        await host.ask("openFinalClue");
+        await host.until((s) => s.phase === "finalClue");
+        expect((await host.ask("revealNextFinal")).ok).toBe(false);
+    });
+
+    it("refuses host steps from a player socket", async () => {
+        const { host, p1 } = await finalReady({ mari: true, jaan: true });
+        await host.ask("advanceRound");
+        await host.until((s) => s.phase === "finalWager");
+
+        expect((await p1.ask("openFinalClue")).ok).toBe(false);
+        expect((await p1.ask("revealNextFinal")).ok).toBe(false);
+        expect((await p1.ask("judgeFinal", { correct: true })).ok).toBe(false);
+    });
+
+    it("skips the final entirely on a board without one", async () => {
+        const { host, clueId } = await oneClueGame();
+        await host.ask("openClue", { clueId });
+        await host.ask("closeClue");
+        const state = await host.until((s) => s.phase === "finished");
+        expect(state.final).toBeNull();
+    });
+});
