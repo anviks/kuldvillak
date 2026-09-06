@@ -1,15 +1,12 @@
 import { existsSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { MIGRATIONS_DIR } from "../paths";
 import * as schema from "./schema";
 
 export type Db = ReturnType<typeof createDb>["db"];
-
-const here = dirname(fileURLToPath(import.meta.url));
-const MIGRATIONS_FOLDER = join(here, "../../drizzle");
 
 export function createDb(path: string) {
     if (path !== ":memory:") {
@@ -28,7 +25,7 @@ export function createDb(path: string) {
     // Every database, new or existing, reaches the current shape the same way:
     // by running the migrations it has not run yet. Nothing here inspects the
     // schema and guesses.
-    migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+    migrate(db, { migrationsFolder: MIGRATIONS_DIR });
 
     return { db, sqlite };
 }

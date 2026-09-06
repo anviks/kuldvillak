@@ -5,7 +5,7 @@
     "type": "module",
     "scripts": {
         "dev": "pnpm --parallel --filter \"./apps/*\" dev",
-        "build": "pnpm --filter @kuldvillak/web build",
+        "build": "pnpm --filter @kuldvillak/web build && pnpm --filter @kuldvillak/server build",
         "typecheck": "tsc --noEmit -p packages/shared && tsc --noEmit -p apps/server && vue-tsc --noEmit -p apps/web",
         "start": "pnpm --filter @kuldvillak/server start",
         "test": "pnpm --recursive test",

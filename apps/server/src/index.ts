@@ -1,6 +1,4 @@
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { Server } from "socket.io";
@@ -11,16 +9,13 @@ import type {
     ServerToClientEvents,
 } from "@kuldvillak/shared";
 import { cloudflareAccessAuth, devAuth, type Authenticator } from "./auth";
+import { DEFAULT_DB_PATH, WEB_DIST } from "./paths";
 import { createDb } from "./db";
 import { getBoard, getBoardOwner, reseedSampleBoard } from "./boards-repo";
 import { registerBoardRoutes } from "./routes/boards";
 import { registerHandlers, type SocketData } from "./handlers";
 import { deleteRoom, loadRooms, saveRoom } from "./rooms-store";
 import { RoomRegistry } from "./rooms";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const WEB_DIST = join(here, "../../web/dist");
-const DEFAULT_DB_PATH = join(here, "../data/kuldvillak.db");
 
 /**
  * Cloudflare Access when it is configured, the development stand-in otherwise
