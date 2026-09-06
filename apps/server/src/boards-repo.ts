@@ -549,15 +549,21 @@ export function reseedSampleBoard(db: Db): string {
             })
             .run();
 
-        PLACEHOLDER_BOARD.categories.forEach((category, c) => {
+        // Position is per round, so each round is numbered from its own zero
+        // rather than continuing the count from the round before it.
+        const positions = new Map<number, number>();
+        PLACEHOLDER_BOARD.categories.forEach((category) => {
+            const position = positions.get(category.round) ?? 0;
+            positions.set(category.round, position + 1);
+
             const categoryId = randomUUID();
             tx.insert(categories)
                 .values({
                     id: categoryId,
                     boardId: DEMO_BOARD_ID,
                     title: category.title,
-                    round: 0,
-                    position: c,
+                    round: category.round,
+                    position,
                 })
                 .run();
 

@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Board, BoardSummary } from "@kuldvillak/shared";
-import { DEMO_BOARD_ID } from "@kuldvillak/shared";
+import {
+    categoriesInRound,
+    DEMO_BOARD_ID,
+    roundCount,
+} from "@kuldvillak/shared";
 import type { Authenticator } from "./auth";
 import { buildServer, type BuiltServer } from "./index";
 
@@ -212,8 +216,40 @@ describe("the ready-made board", () => {
         expect(res.statusCode).toBe(200);
         expect(res.json()).toMatchObject({
             id: DEMO_BOARD_ID,
-            categoryCount: 5,
+            // Both rounds' worth of categories.
+            categoryCount: 10,
         });
+    });
+
+    it("covers all three stages, so none of them needs authoring to try", async () => {
+        const res = await server.app.inject({
+            url: `/api/boards/${DEMO_BOARD_ID}`,
+            headers: as(ALICE),
+        });
+        const board = res.json<Board>();
+
+        expect(roundCount(board)).toBe(2);
+        for (const round of [0, 1]) {
+            const inRound = categoriesInRound(board, round);
+            expect(inRound.length, `round ${round}`).toBe(5);
+            expect(inRound.map((c) => c.title)).not.toContain("");
+        }
+        expect(board.final?.question.trim()).toBeTruthy();
+        expect(board.final?.answer.trim()).toBeTruthy();
+    });
+
+    it("doubles the second round, which is what makes it worth playing", async () => {
+        const res = await server.app.inject({
+            url: `/api/boards/${DEMO_BOARD_ID}`,
+            headers: as(ALICE),
+        });
+        const board = res.json<Board>();
+
+        const first = categoriesInRound(board, 0)[0]!.clues.map((c) => c.value);
+        const second = categoriesInRound(board, 1)[0]!.clues.map(
+            (c) => c.value,
+        );
+        expect(second).toEqual(first.map((v) => v * 2));
     });
 
     it("is restored from the fixture on every start", async () => {
