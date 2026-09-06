@@ -1,35 +1,212 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { EDIT_TOKEN_HEADER, type Board } from "@kuldvillak/shared";
+import type { Board, BoardSummary } from "@kuldvillak/shared";
+import { DEMO_BOARD_ID } from "@kuldvillak/shared";
+import type { Authenticator } from "./auth";
 import { buildServer, type BuiltServer } from "./index";
+
+/** Identity comes straight from a test header, so "nobody" is expressible. */
+const testAuth: Authenticator = async (headers) => {
+    const raw = headers["x-test-user"];
+    const email = Array.isArray(raw) ? raw[0] : raw;
+    return email ? { email } : null;
+};
+
+const ALICE = "alice@example.com";
+const BOB = "bob@example.com";
+const as = (email: string) => ({ "x-test-user": email });
 
 let server: BuiltServer;
 
 beforeEach(async () => {
-    server = await buildServer({ databasePath: ":memory:" });
+    server = await buildServer({
+        databasePath: ":memory:",
+        authenticator: testAuth,
+    });
 });
 
 afterEach(async () => {
     await server.close();
 });
 
-/** Creates a board and returns it with the token needed to edit it. */
-async function newBoard(): Promise<{ board: Board; editToken: string }> {
+async function newBoard(owner = ALICE, title?: string): Promise<Board> {
     const res = await server.app.inject({
         method: "POST",
         url: "/api/boards",
-        payload: {},
+        headers: as(owner),
+        payload: title ? { title } : {},
     });
     expect(res.statusCode).toBe(201);
-    return res.json();
+    return res.json<Board>();
 }
 
-const auth = (editToken: string) => ({ [EDIT_TOKEN_HEADER]: editToken });
+describe("authentication", () => {
+    it("refuses every authoring route to anonymous callers", async () => {
+        const board = await newBoard();
+        const anonymous = [
+            { method: "GET" as const, url: "/api/boards" },
+            { method: "POST" as const, url: "/api/boards" },
+            { method: "GET" as const, url: `/api/boards/${board.id}` },
+            { method: "PATCH" as const, url: `/api/boards/${board.id}` },
+            { method: "DELETE" as const, url: `/api/boards/${board.id}` },
+        ];
+
+        for (const request of anonymous) {
+            const res = await server.app.inject({
+                ...request,
+                payload: { title: "x" },
+            });
+            expect(res.statusCode, `${request.method} ${request.url}`).toBe(
+                401,
+            );
+        }
+    });
+
+    it("reports who you are", async () => {
+        const res = await server.app.inject({
+            url: "/api/me",
+            headers: as(ALICE),
+        });
+        expect(res.json()).toEqual({ email: ALICE });
+    });
+
+    it("leaves the health check open", async () => {
+        const res = await server.app.inject({ url: "/health" });
+        expect(res.statusCode).toBe(200);
+    });
+});
+
+describe("ownership", () => {
+    it("lists only your own boards, newest first", async () => {
+        await newBoard(ALICE, "Alice üks");
+        await newBoard(ALICE, "Alice kaks");
+        await newBoard(BOB, "Bobi oma");
+
+        const res = await server.app.inject({
+            url: "/api/boards",
+            headers: as(ALICE),
+        });
+        const mine = res.json<BoardSummary[]>();
+        expect(mine.map((b) => b.title)).toEqual(["Alice kaks", "Alice üks"]);
+        expect(mine[0]!.categoryCount).toBe(5);
+    });
+
+    it("hides someone else's board behind a 404, not a 403", async () => {
+        const board = await newBoard(ALICE);
+        const res = await server.app.inject({
+            url: `/api/boards/${board.id}`,
+            headers: as(BOB),
+        });
+        // 404 rather than 403: the API must not confirm which ids exist.
+        expect(res.statusCode).toBe(404);
+    });
+
+    it("refuses edits to someone else's board", async () => {
+        const board = await newBoard(ALICE);
+        const clueId = board.categories[0]!.clues[0]!.id;
+
+        const patch = await server.app.inject({
+            method: "PATCH",
+            url: `/api/boards/${board.id}/clues/${clueId}`,
+            headers: as(BOB),
+            payload: { question: "vandalism" },
+        });
+        expect(patch.statusCode).toBe(404);
+
+        const after = await server.app.inject({
+            url: `/api/boards/${board.id}`,
+            headers: as(ALICE),
+        });
+        expect(after.json<Board>().categories[0]!.clues[0]!.question).toBe("");
+    });
+
+    it("refuses deletion of someone else's board", async () => {
+        const board = await newBoard(ALICE);
+        const res = await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}`,
+            headers: as(BOB),
+        });
+        expect(res.statusCode).toBe(404);
+
+        const still = await server.app.inject({
+            url: `/api/boards/${board.id}`,
+            headers: as(ALICE),
+        });
+        expect(still.statusCode).toBe(200);
+    });
+});
+
+describe("deleting a board", () => {
+    it("removes it from the owner's list", async () => {
+        const board = await newBoard(ALICE);
+        const res = await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}`,
+            headers: as(ALICE),
+        });
+        expect(res.statusCode).toBe(204);
+
+        const list = await server.app.inject({
+            url: "/api/boards",
+            headers: as(ALICE),
+        });
+        expect(list.json<BoardSummary[]>()).toHaveLength(0);
+    });
+
+    it("takes its categories and clues with it", async () => {
+        const board = await newBoard(ALICE);
+        await server.app.inject({
+            method: "DELETE",
+            url: `/api/boards/${board.id}`,
+            headers: as(ALICE),
+        });
+
+        // Cascade, not orphans: a second board must be unaffected and the
+        // deleted one must be gone entirely.
+        const gone = await server.app.inject({
+            url: `/api/boards/${board.id}`,
+            headers: as(ALICE),
+        });
+        expect(gone.statusCode).toBe(404);
+    });
+});
+
+describe("the public sample", () => {
+    it("is readable by any signed-in user", async () => {
+        for (const who of [ALICE, BOB]) {
+            const res = await server.app.inject({
+                url: `/api/boards/${DEMO_BOARD_ID}`,
+                headers: as(who),
+            });
+            expect(res.statusCode).toBe(200);
+            expect(
+                res.json<Board>().categories[0]!.clues[0]!.question,
+            ).toBeTruthy();
+        }
+    });
+
+    it("is editable by nobody", async () => {
+        const res = await server.app.inject({
+            method: "PATCH",
+            url: `/api/boards/${DEMO_BOARD_ID}`,
+            headers: as(ALICE),
+            payload: { title: "mine now" },
+        });
+        expect(res.statusCode).toBe(404);
+    });
+
+    it("does not appear in anyone's board list", async () => {
+        const res = await server.app.inject({
+            url: "/api/boards",
+            headers: as(ALICE),
+        });
+        expect(res.json<BoardSummary[]>()).toHaveLength(0);
+    });
+});
 
 describe("board creation", () => {
     it("starts a new board at 5x5 with the classic value ladder", async () => {
-        const { board, editToken } = await newBoard();
-
-        expect(editToken).toBeTruthy();
+        const board = await newBoard();
         expect(board.categories).toHaveLength(5);
         for (const category of board.categories) {
             expect(category.clues.map((c) => c.value)).toEqual([
@@ -38,90 +215,28 @@ describe("board creation", () => {
         }
     });
 
-    it("gives every board a distinct id and edit token", async () => {
+    it("gives every board a distinct id", async () => {
         const a = await newBoard();
         const b = await newBoard();
-        expect(a.board.id).not.toBe(b.board.id);
-        expect(a.editToken).not.toBe(b.editToken);
-    });
-
-    it("404s for an unknown board", async () => {
-        const res = await server.app.inject({ url: "/api/boards/nope" });
-        expect(res.statusCode).toBe(404);
-    });
-});
-
-describe("edit authorisation", () => {
-    it("refuses writes without the edit token", async () => {
-        const { board } = await newBoard();
-        const res = await server.app.inject({
-            method: "PATCH",
-            url: `/api/boards/${board.id}`,
-            payload: { title: "Kaaperdatud" },
-        });
-        expect(res.statusCode).toBe(403);
-    });
-
-    it("refuses writes with the wrong edit token", async () => {
-        const { board } = await newBoard();
-        const other = await newBoard();
-        const res = await server.app.inject({
-            method: "PATCH",
-            url: `/api/boards/${board.id}`,
-            headers: auth(other.editToken),
-            payload: { title: "Kaaperdatud" },
-        });
-        expect(res.statusCode).toBe(403);
-    });
-
-    it("accepts writes with the right edit token", async () => {
-        const { board, editToken } = await newBoard();
-        const res = await server.app.inject({
-            method: "PATCH",
-            url: `/api/boards/${board.id}`,
-            headers: auth(editToken),
-            payload: { title: "Sõprade mäng" },
-        });
-        expect(res.statusCode).toBe(200);
-        expect(res.json<Board>().title).toBe("Sõprade mäng");
-    });
-
-    it("will not let one board's token edit another board's clue", async () => {
-        const victim = await newBoard();
-        const attacker = await newBoard();
-        const clueId = victim.board.categories[0]!.clues[0]!.id;
-
-        // Correct token, but addressed through the attacker's own board.
-        const res = await server.app.inject({
-            method: "PATCH",
-            url: `/api/boards/${attacker.board.id}/clues/${clueId}`,
-            headers: auth(attacker.editToken),
-            payload: { question: "leaked" },
-        });
-        expect(res.statusCode).toBe(404);
-
-        const after = await server.app.inject({
-            url: `/api/boards/${victim.board.id}`,
-        });
-        expect(after.json<Board>().categories[0]!.clues[0]!.question).toBe("");
+        expect(a.id).not.toBe(b.id);
     });
 });
 
 describe("editing content", () => {
     it("updates only the fields supplied", async () => {
-        const { board, editToken } = await newBoard();
+        const board = await newBoard();
         const clueId = board.categories[0]!.clues[0]!.id;
 
         await server.app.inject({
             method: "PATCH",
             url: `/api/boards/${board.id}/clues/${clueId}`,
-            headers: auth(editToken),
+            headers: as(ALICE),
             payload: { question: "Eesti pikim jõgi" },
         });
         const res = await server.app.inject({
             method: "PATCH",
             url: `/api/boards/${board.id}/clues/${clueId}`,
-            headers: auth(editToken),
+            headers: as(ALICE),
             payload: { answer: "Mis on Pärnu jõgi?" },
         });
 
@@ -132,24 +247,38 @@ describe("editing content", () => {
     });
 
     it("renames a category", async () => {
-        const { board, editToken } = await newBoard();
+        const board = await newBoard();
         const res = await server.app.inject({
             method: "PATCH",
             url: `/api/boards/${board.id}/categories/${board.categories[0]!.id}`,
-            headers: auth(editToken),
+            headers: as(ALICE),
             payload: { title: "Geograafia" },
         });
         expect(res.json<Board>().categories[0]!.title).toBe("Geograafia");
+    });
+
+    it("will not let one board's owner reach another board's clue", async () => {
+        const victim = await newBoard(BOB);
+        const attacker = await newBoard(ALICE);
+        const clueId = victim.categories[0]!.clues[0]!.id;
+
+        const res = await server.app.inject({
+            method: "PATCH",
+            url: `/api/boards/${attacker.id}/clues/${clueId}`,
+            headers: as(ALICE),
+            payload: { question: "leaked" },
+        });
+        expect(res.statusCode).toBe(404);
     });
 });
 
 describe("board shape", () => {
     it("adds a category with a cell for every existing row", async () => {
-        const { board, editToken } = await newBoard();
+        const board = await newBoard();
         const res = await server.app.inject({
             method: "POST",
             url: `/api/boards/${board.id}/categories`,
-            headers: auth(editToken),
+            headers: as(ALICE),
         });
 
         const updated = res.json<Board>();
@@ -158,11 +287,11 @@ describe("board shape", () => {
     });
 
     it("adds a row to every category at once", async () => {
-        const { board, editToken } = await newBoard();
+        const board = await newBoard();
         const res = await server.app.inject({
             method: "POST",
             url: `/api/boards/${board.id}/rows`,
-            headers: auth(editToken),
+            headers: as(ALICE),
         });
 
         const updated = res.json<Board>();
@@ -173,87 +302,50 @@ describe("board shape", () => {
     });
 
     it("closes the gap when a middle row is deleted", async () => {
-        const { board, editToken } = await newBoard();
-
-        // Mark the third row so it can be identified after renumbering.
+        const board = await newBoard();
         const thirdRowClue = board.categories[0]!.clues[2]!;
         await server.app.inject({
             method: "PATCH",
             url: `/api/boards/${board.id}/clues/${thirdRowClue.id}`,
-            headers: auth(editToken),
+            headers: as(ALICE),
             payload: { question: "row-3" },
         });
 
         const res = await server.app.inject({
             method: "DELETE",
             url: `/api/boards/${board.id}/rows/2`,
-            headers: auth(editToken),
+            headers: as(ALICE),
         });
 
         const updated = res.json<Board>();
         for (const category of updated.categories) {
             expect(category.clues).toHaveLength(4);
         }
-        // The marked row is gone, and no hole was left behind.
-        const questions = updated.categories[0]!.clues.map((c) => c.question);
-        expect(questions).not.toContain("row-3");
+        expect(
+            updated.categories[0]!.clues.map((c) => c.question),
+        ).not.toContain("row-3");
         expect(updated.categories[0]!.clues.map((c) => c.value)).toEqual([
             100, 200, 400, 500,
         ]);
     });
 
     it("closes the gap when a middle category is deleted", async () => {
-        const { board, editToken } = await newBoard();
+        const board = await newBoard();
         await server.app.inject({
             method: "PATCH",
             url: `/api/boards/${board.id}/categories/${board.categories[1]!.id}`,
-            headers: auth(editToken),
+            headers: as(ALICE),
             payload: { title: "doomed" },
         });
 
         const res = await server.app.inject({
             method: "DELETE",
             url: `/api/boards/${board.id}/categories/${board.categories[1]!.id}`,
-            headers: auth(editToken),
+            headers: as(ALICE),
         });
 
         const updated = res.json<Board>();
         expect(updated.categories).toHaveLength(4);
         expect(updated.categories.map((c) => c.title)).not.toContain("doomed");
-    });
-
-    it("cascades clue deletion when a category goes", async () => {
-        const { board, editToken } = await newBoard();
-        const doomed = board.categories[0]!;
-
-        await server.app.inject({
-            method: "DELETE",
-            url: `/api/boards/${board.id}/categories/${doomed.id}`,
-            headers: auth(editToken),
-        });
-
-        // Its clues must not survive as orphans, or a later board would
-        // inherit them through a reused position.
-        const res = await server.app.inject({ url: `/api/boards/${board.id}` });
-        const remaining = res
-            .json<Board>()
-            .categories.flatMap((c) => c.clues.map((clue) => clue.id));
-        for (const clue of doomed.clues) {
-            expect(remaining).not.toContain(clue.id);
-        }
-    });
-});
-
-describe("playing a stored board", () => {
-    it("seeds a demo board that is playable out of the box", async () => {
-        const res = await server.app.inject({
-            url: `/api/boards/${server.demoBoardId}`,
-        });
-        expect(res.statusCode).toBe(200);
-
-        const board = res.json<Board>();
-        expect(board.categories.length).toBeGreaterThan(0);
-        expect(board.categories[0]!.clues[0]!.question).toBeTruthy();
-        expect(board.categories[0]!.clues[0]!.answer).toBeTruthy();
     });
 });

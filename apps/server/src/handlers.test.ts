@@ -1,11 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { io as connect, type Socket } from "socket.io-client";
-import {
-    EDIT_TOKEN_HEADER,
-    type Board,
-    type GameState,
-} from "@kuldvillak/shared";
+import type { Board, GameState } from "@kuldvillak/shared";
+import type { Authenticator } from "./auth";
 import { buildServer, type BuiltServer } from "./index";
+
+/** Identity comes from a test header, so "not signed in" is expressible. */
+const testAuth: Authenticator = async (headers) => {
+    const raw = headers["x-test-user"];
+    const email = Array.isArray(raw) ? raw[0] : raw;
+    return email ? { email } : null;
+};
+
+const HOST_USER = "host@example.com";
+const OTHER_USER = "other@example.com";
+const asUserHeaders = (email: string) => ({ "x-test-user": email });
 
 let server: BuiltServer;
 let url: string;
@@ -28,11 +36,14 @@ interface Client {
     buzz: () => void;
 }
 
-function open(): Promise<Client> {
+function open(asUser?: string): Promise<Client> {
     return new Promise((resolve) => {
         const socket = connect(url, {
             transports: ["websocket"],
             forceNew: true,
+            // Only hosts sign in. Players connect anonymously, as they do in
+            // reality, which is what keeps the buzzer flow free of logins.
+            extraHeaders: asUser ? asUserHeaders(asUser) : undefined,
         });
         sockets.push(socket);
 
@@ -81,7 +92,10 @@ function open(): Promise<Client> {
 }
 
 beforeEach(async () => {
-    server = await buildServer({ databasePath: ":memory:" });
+    server = await buildServer({
+        databasePath: ":memory:",
+        authenticator: testAuth,
+    });
     await server.app.listen({ port: 0, host: "127.0.0.1" });
     const address = server.app.server.address();
     if (!address || typeof address === "string") throw new Error("no address");
@@ -95,7 +109,7 @@ afterEach(async () => {
 
 /** Host + two players, game started, sitting on the board. */
 async function seatedGame() {
-    const host = await open();
+    const host = await open(HOST_USER);
     const created = await host.ask("createRoom", {
         boardId: server.demoBoardId,
     });
@@ -124,7 +138,7 @@ async function seatedGame() {
 
 describe("room and identity", () => {
     it("creates a room and hands the host a token", async () => {
-        const host = await open();
+        const host = await open(HOST_USER);
         const res = await host.ask("createRoom", {
             boardId: server.demoBoardId,
         });
@@ -300,18 +314,16 @@ describe("playing an authored board", () => {
         const created = await server.app.inject({
             method: "POST",
             url: "/api/boards",
+            headers: asUserHeaders(HOST_USER),
             payload: { title: "Minu mäng" },
         });
-        const { board, editToken } = created.json<{
-            board: Board;
-            editToken: string;
-        }>();
+        const board = created.json<Board>();
         const clue = board.categories[0]!.clues[0]!;
 
         await server.app.inject({
             method: "PATCH",
             url: `/api/boards/${board.id}/clues/${clue.id}`,
-            headers: { [EDIT_TOKEN_HEADER]: editToken },
+            headers: asUserHeaders(HOST_USER),
             payload: {
                 question: "Kes kirjutas Kevade?",
                 answer: "Kes on Oskar Luts?",
@@ -320,7 +332,7 @@ describe("playing an authored board", () => {
         });
 
         // Then play it.
-        const host = await open();
+        const host = await open(HOST_USER);
         const res = await host.ask("createRoom", { boardId: board.id });
         expect(res.ok).toBe(true);
 
@@ -336,7 +348,7 @@ describe("playing an authored board", () => {
     });
 
     it("refuses to create a room from a board that does not exist", async () => {
-        const host = await open();
+        const host = await open(HOST_USER);
         const res = await host.ask("createRoom", { boardId: "no-such-board" });
         expect(res.ok).toBe(false);
     });
@@ -345,22 +357,20 @@ describe("playing an authored board", () => {
         const created = await server.app.inject({
             method: "POST",
             url: "/api/boards",
+            headers: asUserHeaders(HOST_USER),
             payload: {},
         });
-        const { board, editToken } = created.json<{
-            board: Board;
-            editToken: string;
-        }>();
+        const board = created.json<Board>();
         const clue = board.categories[0]!.clues[0]!;
 
         await server.app.inject({
             method: "PATCH",
             url: `/api/boards/${board.id}/clues/${clue.id}`,
-            headers: { [EDIT_TOKEN_HEADER]: editToken },
+            headers: asUserHeaders(HOST_USER),
             payload: { question: "original" },
         });
 
-        const host = await open();
+        const host = await open(HOST_USER);
         await host.ask("createRoom", { boardId: board.id });
         await host.ask("startGame");
         await host.until((s) => s.phase === "board");
@@ -369,7 +379,7 @@ describe("playing an authored board", () => {
         await server.app.inject({
             method: "PATCH",
             url: `/api/boards/${board.id}/clues/${clue.id}`,
-            headers: { [EDIT_TOKEN_HEADER]: editToken },
+            headers: asUserHeaders(HOST_USER),
             payload: { question: "changed mid-game" },
         });
 
@@ -386,7 +396,7 @@ describe("who picks next", () => {
     });
 
     it("does not hand out a pick before the game starts", async () => {
-        const host = await open();
+        const host = await open(HOST_USER);
         const created = await host.ask("createRoom", {
             boardId: server.demoBoardId,
         });
@@ -525,7 +535,7 @@ describe("clue ordering", () => {
 
 describe("hosting a second game", () => {
     it("acts on the new room, not the one hosted before it", async () => {
-        const host = await open();
+        const host = await open(HOST_USER);
         await host.ask("createRoom", { boardId: server.demoBoardId });
         const second = await host.ask("createRoom", {
             boardId: server.demoBoardId,
@@ -541,7 +551,7 @@ describe("hosting a second game", () => {
     });
 
     it("stops sending the host the old room's state", async () => {
-        const host = await open();
+        const host = await open(HOST_USER);
         const first = await host.ask("createRoom", {
             boardId: server.demoBoardId,
         });
@@ -558,9 +568,9 @@ describe("hosting a second game", () => {
     });
 
     it("releases the seat when a player joins a different room", async () => {
-        const host = await open();
+        const host = await open(HOST_USER);
         const a = await host.ask("createRoom", { boardId: server.demoBoardId });
-        const host2 = await open();
+        const host2 = await open(HOST_USER);
         const b = await host2.ask("createRoom", {
             boardId: server.demoBoardId,
         });
@@ -660,5 +670,55 @@ describe("shared screen presence", () => {
         screen.socket.disconnect();
         const gone = await host.until((s) => !s.screenConnected);
         expect(gone.screenConnected).toBe(false);
+    });
+});
+
+describe("who may host", () => {
+    it("refuses to create a room for an anonymous socket", async () => {
+        const anonymous = await open();
+        const res = await anonymous.ask("createRoom", {
+            boardId: server.demoBoardId,
+        });
+        expect(res.ok).toBe(false);
+    });
+
+    it("refuses to host a board owned by somebody else", async () => {
+        const created = await server.app.inject({
+            method: "POST",
+            url: "/api/boards",
+            headers: asUserHeaders(HOST_USER),
+            payload: {},
+        });
+        const board = created.json<Board>();
+
+        const intruder = await open(OTHER_USER);
+        const res = await intruder.ask("createRoom", { boardId: board.id });
+        expect(res.ok).toBe(false);
+    });
+
+    it("lets anyone signed in host the public sample", async () => {
+        const someone = await open(OTHER_USER);
+        const res = await someone.ask("createRoom", {
+            boardId: server.demoBoardId,
+        });
+        expect(res.ok).toBe(true);
+    });
+
+    it("still lets players join and buzz without signing in", async () => {
+        const { host, clueId } = await seatedGame();
+        // seatedGame's players are anonymous sockets; prove the whole loop
+        // works for them, since requiring a login to buzz would be fatal.
+        await host.ask("openClue", { clueId });
+
+        const anonymousPlayer = await open();
+        const joined = await anonymousPlayer.ask("joinRoom", {
+            code: host.latest()!.code,
+            name: "Anonüümne",
+        });
+        expect(joined.ok).toBe(true);
+
+        anonymousPlayer.buzz();
+        const locked = await host.until((s) => s.phase === "locked");
+        expect(locked.lockedBy).toBe(joined.playerId);
     });
 });
