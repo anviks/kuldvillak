@@ -59,12 +59,41 @@ export interface FinalClue {
     answer: string;
 }
 
+/**
+ * How long each window lasts on a board that plays against the clock.
+ *
+ * A board holds these rather than the server, so one table can play timed and
+ * another not -- the same way the second round and the final round are each a
+ * property of the board rather than a global setting.
+ */
+export interface TimerSettings {
+    /** To buzz, counted from the moment the host arms the buzzers. */
+    buzzSeconds: number;
+    /** To answer, counted from the buzz that won the lock. */
+    answerSeconds: number;
+    /** To write a final answer, counted from the clue appearing. */
+    finalSeconds: number;
+}
+
+/** Roughly the show's pacing, and the shape a new board starts with. */
+export const DEFAULT_TIMERS: TimerSettings = {
+    buzzSeconds: 5,
+    answerSeconds: 5,
+    finalSeconds: 30,
+};
+
+/** Long enough for a slow phone, short enough to stay a limit. */
+export const MIN_TIMER_SECONDS = 1;
+export const MAX_TIMER_SECONDS = 300;
+
 export interface Board {
     id: string;
     title: string;
     categories: Category[];
     /** Null when the board has no final round; that round is optional. */
     final: FinalClue | null;
+    /** Null when the board plays untimed; the clock is optional too. */
+    timers: TimerSettings | null;
 }
 
 export interface Player {

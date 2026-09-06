@@ -1,4 +1,9 @@
-import { valueForRow, type Board, type Category } from "@kuldvillak/shared";
+import {
+    DEFAULT_TIMERS,
+    valueForRow,
+    type Board,
+    type Category,
+} from "@kuldvillak/shared";
 
 /**
  * The ready-made board every installation ships with, so the app is playable
@@ -37,6 +42,7 @@ function category(
 export const PLACEHOLDER_BOARD: Board = {
     id: "sample",
     title: "Näidismäng",
+    timers: DEFAULT_TIMERS,
     final: {
         category: "Eesti loodus",
         question: "Eesti riigilind",

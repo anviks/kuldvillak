@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Board, BoardSummary } from "@kuldvillak/shared";
 import {
     categoriesInRound,
+    DEFAULT_TIMERS,
     DEMO_BOARD_ID,
+    MAX_TIMER_SECONDS,
     roundCount,
 } from "@kuldvillak/shared";
 import type { Authenticator } from "./auth";
@@ -678,5 +680,67 @@ describe("the final round", () => {
         expect(final).not.toBeNull();
         expect(final!.question.trim()).not.toBe("");
         expect(final!.answer.trim()).not.toBe("");
+    });
+});
+
+describe("timer settings", () => {
+    const put = (boardId: string, timers: unknown, who = ALICE) =>
+        server.app.inject({
+            method: "PUT",
+            url: `/api/boards/${boardId}/timers`,
+            headers: as(who),
+            payload: { timers },
+        });
+
+    it("start on, at the show's pacing", async () => {
+        const board = await newBoard();
+        expect(board.timers).toEqual(DEFAULT_TIMERS);
+    });
+
+    it("are switched off by writing null, which is what makes them optional", async () => {
+        const board = await newBoard();
+        const res = await put(board.id, null);
+        expect(res.statusCode).toBe(200);
+        expect(res.json<Board>().timers).toBeNull();
+    });
+
+    it("keep whatever durations were written", async () => {
+        const board = await newBoard();
+        const chosen = { buzzSeconds: 8, answerSeconds: 12, finalSeconds: 45 };
+        const res = await put(board.id, chosen);
+        expect(res.json<Board>().timers).toEqual(chosen);
+    });
+
+    it("refuse a partial settings object", async () => {
+        // All three or none: a half-written clock would leave one window at
+        // whatever the board happened to hold before.
+        const board = await newBoard();
+        const res = await put(board.id, { buzzSeconds: 8 });
+        expect(res.statusCode).toBe(400);
+    });
+
+    it("refuse a duration outside the allowed range", async () => {
+        const board = await newBoard();
+        for (const bad of [0, -5, MAX_TIMER_SECONDS + 1, 1.5]) {
+            const res = await put(board.id, {
+                ...DEFAULT_TIMERS,
+                buzzSeconds: bad,
+            });
+            expect(res.statusCode, String(bad)).toBe(400);
+        }
+    });
+
+    it("are refused from someone who does not own the board", async () => {
+        const board = await newBoard();
+        const res = await put(board.id, null, BOB);
+        expect(res.statusCode).toBe(404);
+    });
+
+    it("ship switched on with the ready-made board", async () => {
+        const res = await server.app.inject({
+            url: `/api/boards/${DEMO_BOARD_ID}`,
+            headers: as(ALICE),
+        });
+        expect(res.json<Board>().timers).toEqual(DEFAULT_TIMERS);
     });
 });

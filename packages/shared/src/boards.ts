@@ -8,6 +8,7 @@
  * joining a game is a room code and a name, and always will be.
  */
 import { z } from "zod";
+import { MAX_TIMER_SECONDS, MIN_TIMER_SECONDS } from "./game";
 import type { Board, Category } from "./game";
 
 /** New boards start at the classic shape; both dimensions stay editable. */
@@ -105,6 +106,22 @@ export const UpdateFinalInput = z.object({
     answer: z.string().max(MAX_CLUE_TEXT_LENGTH),
 });
 export type UpdateFinalInput = z.infer<typeof UpdateFinalInput>;
+
+/**
+ * Absent `timers` is how a board is switched to untimed, mirroring how a
+ * missing final clue is how a board has no final round.
+ */
+const seconds = z.number().int().min(MIN_TIMER_SECONDS).max(MAX_TIMER_SECONDS);
+export const UpdateTimersInput = z.object({
+    timers: z
+        .object({
+            buzzSeconds: seconds,
+            answerSeconds: seconds,
+            finalSeconds: seconds,
+        })
+        .nullable(),
+});
+export type UpdateTimersInput = z.infer<typeof UpdateTimersInput>;
 
 export const SubmitWagerInput = z.object({
     amount: z.number().int().min(0),

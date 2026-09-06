@@ -15,6 +15,15 @@ export const boards = sqliteTable(
          * demo board): any signed-in user may host it, nobody may edit it.
          */
         ownerId: text("owner_id"),
+        /**
+         * Whether this board plays against the clock. Columns rather than a
+         * side table because every read of a board already fetches this row,
+         * and the defaults mean an existing board simply becomes timed.
+         */
+        timed: integer("timed", { mode: "boolean" }).notNull().default(true),
+        buzzSeconds: integer("buzz_seconds").notNull().default(5),
+        answerSeconds: integer("answer_seconds").notNull().default(5),
+        finalSeconds: integer("final_seconds").notNull().default(30),
         createdAt: integer("created_at").notNull(),
         updatedAt: integer("updated_at").notNull(),
     },

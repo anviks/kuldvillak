@@ -10,6 +10,7 @@ import {
     type Board,
     type BoardSummary,
     type FinalClue,
+    type TimerSettings,
 } from "@kuldvillak/shared";
 import type { Db } from "./db";
 import { boards, categories, clues, finals } from "./db/schema";
@@ -105,6 +106,15 @@ export function getBoard(db: Db, boardId: string): Board | null {
     return {
         id: row.id,
         title: row.title,
+        // A board that is not timed has no durations to speak of, so the whole
+        // object is absent rather than present-but-ignored.
+        timers: row.timed
+            ? {
+                  buzzSeconds: row.buzzSeconds,
+                  answerSeconds: row.answerSeconds,
+                  finalSeconds: row.finalSeconds,
+              }
+            : null,
         final: final
             ? {
                   category: final.category,
@@ -183,6 +193,24 @@ export function setFinal(db: Db, boardId: string, final: FinalClue): void {
         .onConflictDoUpdate({ target: finals.boardId, set: final })
         .run();
     touch(db, boardId);
+}
+
+/** Null switches the board to untimed; anything else replaces the durations. */
+export function setTimers(
+    db: Db,
+    boardId: string,
+    timers: TimerSettings | null,
+): void {
+    db.update(boards)
+        .set({
+            timed: timers !== null,
+            // Durations are kept when the clock is switched off, so turning it
+            // back on returns the board to what its author last chose.
+            ...(timers ?? {}),
+            updatedAt: Date.now(),
+        })
+        .where(eq(boards.id, boardId))
+        .run();
 }
 
 export function clearFinal(db: Db, boardId: string): void {
@@ -544,6 +572,8 @@ export function reseedSampleBoard(db: Db): string {
                 id: DEMO_BOARD_ID,
                 title: PLACEHOLDER_BOARD.title,
                 ownerId: null,
+                timed: PLACEHOLDER_BOARD.timers !== null,
+                ...(PLACEHOLDER_BOARD.timers ?? {}),
                 createdAt: now,
                 updatedAt: now,
             })

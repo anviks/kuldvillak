@@ -1,4 +1,10 @@
-import type { Board, BoardSummary, FinalClue, Me } from "@kuldvillak/shared";
+import type {
+    Board,
+    BoardSummary,
+    FinalClue,
+    Me,
+    TimerSettings,
+} from "@kuldvillak/shared";
 
 export class ApiError extends Error {
     constructor(
@@ -111,3 +117,9 @@ export const setFinal = (boardId: string, final: FinalClue) =>
 
 export const clearFinal = (boardId: string) =>
     request<Board>("DELETE", `/api/boards/${boardId}/final`);
+
+/** Null switches the board to untimed. */
+export const setTimers = (boardId: string, timers: TimerSettings | null) =>
+    request<Board>("PUT", `/api/boards/${boardId}/timers`, {
+        body: { timers },
+    });

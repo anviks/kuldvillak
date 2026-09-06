@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useEventListener } from "@vueuse/core";
 import { useRouter } from "vue-router";
 import {
     categoriesInRound,
+    DEFAULT_TIMERS,
     DEMO_BOARD_ID,
     MAX_ROUNDS,
+    MAX_TIMER_SECONDS,
+    MIN_TIMER_SECONDS,
     roundCount,
     type Board,
     type Clue,
+    type TimerSettings,
 } from "@kuldvillak/shared";
 import * as api from "../api";
 import { useAutosave } from "../composables/useAutosave";
@@ -128,6 +132,43 @@ function onFinalInput(
     board.value.final[field] = value;
     const final = { ...board.value.final };
     queue("final", () => api.setFinal(props.id, final));
+}
+
+/**
+ * The clock is a property of the board, like the second round and the final:
+ * a pub quiz and a family game want different pacing, and one of them wants
+ * none at all.
+ */
+/**
+ * What to restore when the clock is switched back on. Without it, toggling it
+ * off and on again silently resets an author's chosen durations to the
+ * defaults, since "off" is represented by having no durations at all.
+ */
+const lastTimers = ref<TimerSettings>({ ...DEFAULT_TIMERS });
+watch(
+    () => board.value?.timers,
+    (timers) => {
+        if (timers) lastTimers.value = { ...timers };
+    },
+    { deep: true },
+);
+
+function onTimersInput(field: keyof TimerSettings, raw: string) {
+    if (!board.value?.timers || !canEdit.value) return;
+    const value = Number(raw);
+    if (
+        !Number.isInteger(value) ||
+        value < MIN_TIMER_SECONDS ||
+        value > MAX_TIMER_SECONDS
+    ) {
+        // Mid-edit an input is briefly empty or out of range; keep what the
+        // user typed on screen but do not save nonsense.
+        markDirty();
+        return;
+    }
+    board.value.timers[field] = value;
+    const timers = { ...board.value.timers };
+    queue("timers", () => api.setTimers(props.id, timers));
 }
 
 function onValueInput(clue: Clue, raw: string) {
@@ -359,6 +400,92 @@ async function host() {
                     + Rida
                 </button>
             </div>
+
+            <!-- The clock: optional, and off is a complete answer. -->
+            <section class="mt-8 border-t border-white/10 pt-6">
+                <div class="flex items-center justify-between">
+                    <h2
+                        class="text-sm font-medium tracking-widest text-white/50 uppercase"
+                    >
+                        Ajapiirang
+                    </h2>
+                    <button
+                        v-if="canEdit"
+                        class="tap text-sm font-semibold text-villak-gold"
+                        @click="
+                            structural(() =>
+                                api.setTimers(
+                                    id,
+                                    board!.timers ? null : lastTimers,
+                                ),
+                            )
+                        "
+                    >
+                        {{
+                            board.timers
+                                ? "Lülita ajapiirang välja"
+                                : "+ Lisa ajapiirang"
+                        }}
+                    </button>
+                </div>
+
+                <p v-if="!board.timers" class="mt-3 text-sm text-white/40">
+                    Ajapiiranguta juhib tempot mängujuht: nupud avatakse ja
+                    küsimus suletakse käsitsi.
+                </p>
+
+                <div
+                    v-else
+                    class="mt-3 grid gap-4 rounded-2xl bg-villak-deep p-5 sm:grid-cols-3"
+                >
+                    <label
+                        v-for="field in [
+                            {
+                                key: 'buzzSeconds' as const,
+                                label: 'Nupuaeg',
+                                hint: 'Aega vajutada, kui juht nupud avab',
+                            },
+                            {
+                                key: 'answerSeconds' as const,
+                                label: 'Vastamisaeg',
+                                hint: 'Aega vastata pärast vajutust',
+                            },
+                            {
+                                key: 'finalSeconds' as const,
+                                label: 'Finaali aeg',
+                                hint: 'Aega finaalvastus kirjutada',
+                            },
+                        ]"
+                        :key="field.key"
+                        class="block"
+                    >
+                        <span class="text-sm text-white/70">
+                            {{ field.label }}
+                        </span>
+                        <span class="mt-1 flex items-center gap-2">
+                            <input
+                                :value="board.timers[field.key]"
+                                :disabled="!canEdit"
+                                type="number"
+                                :min="MIN_TIMER_SECONDS"
+                                :max="MAX_TIMER_SECONDS"
+                                class="w-24 rounded-lg bg-white/5 px-3 py-2 focus:ring-2 focus:ring-villak-gold focus:outline-none disabled:opacity-60"
+                                @input="
+                                    onTimersInput(
+                                        field.key,
+                                        ($event.target as HTMLInputElement)
+                                            .value,
+                                    )
+                                "
+                            />
+                            <span class="text-sm text-white/40">s</span>
+                        </span>
+                        <span class="mt-1 block text-xs text-white/35">
+                            {{ field.hint }}
+                        </span>
+                    </label>
+                </div>
+            </section>
 
             <!-- The final round: optional, so its absence is the default. -->
             <section class="mt-8 border-t border-white/10 pt-6">

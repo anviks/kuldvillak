@@ -6,6 +6,7 @@ import {
     UpdateCategoryInput,
     UpdateClueInput,
     UpdateFinalInput,
+    UpdateTimersInput,
 } from "@kuldvillak/shared";
 import type { Authenticator, Identity } from "../auth";
 import type { Db } from "../db";
@@ -339,6 +340,25 @@ export function registerBoardRoutes(
             if (!boardId) return;
 
             repo.clearFinal(db, boardId);
+            return sendBoard(reply, boardId);
+        },
+    );
+
+    app.put<{ Params: { boardId: string } }>(
+        "/api/boards/:boardId/timers",
+        async (request, reply) => {
+            const boardId = await requireOwner(
+                request,
+                reply,
+                request.params.boardId,
+            );
+            if (!boardId) return;
+
+            const parsed = UpdateTimersInput.safeParse(request.body);
+            if (!parsed.success) {
+                return reply.code(400).send({ error: "Vigane ajapiirang" });
+            }
+            repo.setTimers(db, boardId, parsed.data.timers);
             return sendBoard(reply, boardId);
         },
     );
