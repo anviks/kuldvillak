@@ -152,6 +152,13 @@ watch(
                 >
                     {{ game.final.question }}
                 </p>
+                <p
+                    v-if="game.timer?.kind === 'final'"
+                    class="mt-8 font-mono text-8xl font-black tabular-nums"
+                    :class="urgent ? 'text-red-400' : 'text-white/50'"
+                >
+                    {{ countdown }}
+                </p>
                 <p v-else class="mt-16 text-4xl text-white/50">
                     Panuseid tehakse…
                 </p>

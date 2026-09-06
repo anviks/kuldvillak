@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useWakeLock } from "@vueuse/core";
+import { useDebounceFn, useWakeLock } from "@vueuse/core";
 import { MAX_NAME_LENGTH } from "@kuldvillak/shared";
 import { useGameStore } from "../stores/game";
 import { clearIdentity, loadIdentity, saveIdentity } from "../identity";
@@ -45,7 +45,12 @@ const armed = computed(
     () => game.phase === "clueOpen" && game.buzzersOpen && !lockedOut.value,
 );
 
-const { seconds: countdown, fraction, urgent } = useCountdown(() => game.timer);
+const {
+    remainingMs,
+    seconds: countdown,
+    fraction,
+    urgent,
+} = useCountdown(() => game.timer);
 /** The clue is up, the buzzers are not open yet, and nothing has gone wrong. */
 const waitingToBuzz = computed(() => game.buzzersHeld && !lockedOut.value);
 
@@ -139,9 +144,34 @@ async function sendWager() {
 }
 
 async function sendAnswer() {
+    if (game.final?.closed) return;
     const res = await submitFinalAnswer(answerInput.value);
     finalProblem.value = res.ok ? null : res.error;
 }
+
+/**
+ * The answer is sent as it is typed, not only when a button is pressed.
+ *
+ * The clock closes the window on the server, so anything still sitting in this
+ * input when it does would simply be lost -- and someone who typed a correct
+ * answer without thinking to press a button has answered correctly.
+ */
+const streamAnswer = useDebounceFn(sendAnswer, 300);
+watch(answerInput, () => {
+    if (game.state?.phase === "finalClue") streamAnswer();
+});
+
+// One deliberate send shortly before time runs out, so the last few hundred
+// milliseconds of typing beat the debounce rather than missing the window.
+watch(remainingMs, (now, before) => {
+    if (game.state?.phase !== "finalClue") return;
+    if (before > 1200 && now <= 1200) sendAnswer();
+});
+
+/** True once the server holds exactly what is on screen. */
+const answerSaved = computed(
+    () => (game.final?.myAnswer ?? "") === answerInput.value.trim(),
+);
 </script>
 
 <template>
@@ -237,23 +267,41 @@ async function sendAnswer() {
                 </template>
 
                 <template v-else-if="game.state?.phase === 'finalClue'">
-                    <p class="text-xl font-bold">{{ game.final?.question }}</p>
+                    <div class="flex items-baseline gap-3">
+                        <p class="flex-1 text-xl font-bold">
+                            {{ game.final?.question }}
+                        </p>
+                        <p
+                            v-if="game.timer?.kind === 'final'"
+                            class="font-mono text-4xl font-black tabular-nums"
+                            :class="
+                                urgent ? 'text-red-400' : 'text-villak-gold'
+                            "
+                        >
+                            {{ countdown }}
+                        </p>
+                    </div>
                     <input
                         v-model="answerInput"
+                        :disabled="game.final?.closed"
                         placeholder="Sinu vastus"
-                        class="w-full rounded-2xl bg-white/10 px-5 py-5 text-center text-2xl font-bold placeholder:text-white/25 focus:outline-none"
+                        class="w-full rounded-2xl bg-white/10 px-5 py-5 text-center text-2xl font-bold placeholder:text-white/25 focus:outline-none disabled:opacity-50"
                         @keyup.enter="sendAnswer"
                     />
                     <button
+                        v-if="!game.final?.closed"
                         class="tap rounded-2xl bg-villak-gold px-6 py-5 text-2xl font-black text-villak-ink"
                         @click="sendAnswer"
                     >
                         {{
-                            game.final?.myAnswer !== null
-                                ? "Vastus saadetud — muuda"
+                            answerSaved
+                                ? "Vastus salvestatud ✓"
                                 : "Saada vastus"
                         }}
                     </button>
+                    <p v-else class="text-center text-2xl font-black">
+                        Aeg läbi
+                    </p>
                 </template>
 
                 <p v-else class="text-center text-3xl font-black">

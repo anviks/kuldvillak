@@ -626,6 +626,7 @@ export function registerHandlers(
                     order: finalOrder(room, participants),
                     wagers: {},
                     answers: {},
+                    closed: false,
                     revealing: null,
                     results: [],
                 };
@@ -669,6 +670,7 @@ export function registerHandlers(
             if (room.phase !== "finalClue" || !room.final) {
                 return reply(cb, fail("Vastuseid ei oodata"));
             }
+            if (room.final.closed) return reply(cb, fail("Aeg on läbi"));
             if (!room.final.participants.includes(player.id)) {
                 return reply(cb, fail("Sa ei osale finaalis"));
             }
@@ -695,6 +697,16 @@ export function registerHandlers(
                 room.final!.wagers[id] ??= 0;
             }
             room.phase = "finalClue";
+            room.final!.closed = false;
+
+            const timers = room.board.timers;
+            if (timers) {
+                startDeadline(room, "final", timers.finalSeconds, () => {
+                    // Whatever reached the server by now is the answer. Phones
+                    // send as they type, so this costs nobody their last word.
+                    room.final!.closed = true;
+                });
+            }
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);
@@ -718,6 +730,10 @@ export function registerHandlers(
 
             room.final.revealing = next;
             room.phase = "finalReveal";
+            // Whatever is left of the writing window is over the moment the
+            // first answer goes up.
+            room.final.closed = true;
+            clearDeadline(room);
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);

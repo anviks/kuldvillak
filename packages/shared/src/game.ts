@@ -177,6 +177,12 @@ export interface FinalState {
     participants: string[];
     submittedWager: string[];
     submittedAnswer: string[];
+    /**
+     * Whether the writing window has closed. On a timed board the clock ends
+     * it; on an untimed one it never does, and the host moves the round along
+     * whenever the room is ready.
+     */
+    closed: boolean;
     /** Whose answer is on screen right now, and what it was. */
     revealing: string | null;
     /** Populated only while that answer is being shown; private before then. */

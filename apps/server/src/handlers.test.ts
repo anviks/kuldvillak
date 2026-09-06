@@ -1228,7 +1228,10 @@ describe("two rounds", () => {
  * to begin: Mari on 100, Jaan on -100, so only Mari qualifies unless the test
  * arranges otherwise.
  */
-async function finalReady(scores: { mari: boolean; jaan: boolean }) {
+async function finalReady(
+    scores: { mari: boolean; jaan: boolean },
+    timers?: TimerSettings | null,
+) {
     const created = await server.app.inject({
         method: "POST",
         url: "/api/boards",
@@ -1257,6 +1260,9 @@ async function finalReady(scores: { mari: boolean; jaan: boolean }) {
         question: "Eesti riigilind",
         answer: "Mis on suitsupääsuke?",
     });
+    // Left alone unless a test cares, so most of these play at the board's own
+    // pacing rather than against a clock they are not about.
+    if (timers !== undefined) await edit("PUT", "/timers", { timers });
 
     const host = await open(HOST_USER);
     const room = await host.ask("createRoom", { boardId: board.id });
@@ -1717,5 +1723,97 @@ describe("the clue clock", () => {
         const board = await host.until((s) => s.phase === "board");
         expect(board.timer).toBeNull();
         expect(board.armed).toBe(false);
+    });
+});
+
+describe("the final clock", () => {
+    const QUICK = { buzzSeconds: 1, answerSeconds: 1, finalSeconds: 1 };
+
+    /** Both players qualified, wagers in, clue on screen and the clock running. */
+    async function writing(timers: TimerSettings | null = QUICK) {
+        const ready = await finalReady({ mari: true, jaan: true }, timers);
+        await ready.host.ask("advanceRound");
+        await ready.host.until((s) => s.phase === "finalWager");
+        await ready.p1.ask("submitWager", { amount: 10 });
+        await ready.p2.ask("submitWager", { amount: 10 });
+        await ready.host.ask("openFinalClue");
+        await ready.host.until((s) => s.phase === "finalClue");
+        return ready;
+    }
+
+    it("starts counting when the clue goes up, not when wagers open", async () => {
+        const ready = await finalReady({ mari: true, jaan: true }, QUICK);
+        await ready.host.ask("advanceRound");
+
+        const wagering = await ready.host.until(
+            (s) => s.phase === "finalWager",
+        );
+        // Wagering is deliberate, not a race; only writing is timed.
+        expect(wagering.timer).toBeNull();
+
+        await ready.p1.ask("submitWager", { amount: 10 });
+        await ready.p2.ask("submitWager", { amount: 10 });
+        await ready.host.ask("openFinalClue");
+
+        const open = await ready.host.until((s) => s.phase === "finalClue");
+        expect(open.timer?.kind).toBe("final");
+        expect(open.final!.closed).toBe(false);
+    });
+
+    it("closes the window and refuses anything later", async () => {
+        const { host, p1 } = await writing();
+
+        const closed = await host.until((s) => s.final?.closed === true);
+        expect(closed.timer).toBeNull();
+        expect((await p1.ask("submitFinalAnswer", { text: "hilja" })).ok).toBe(
+            false,
+        );
+    });
+
+    it("keeps whatever reached the server before it closed", async () => {
+        const { host, p1, j1 } = await writing();
+        await p1.ask("submitFinalAnswer", { text: "suitsupääsuke" });
+        await host.until((s) => s.final?.closed === true);
+
+        // Phones send as they type, so closing the window costs nobody the
+        // answer they had already written.
+        await host.ask("revealNextFinal");
+        const revealing = await host.until((s) => s.phase === "finalReveal");
+        expect(revealing.final!.revealing).toBe(j1.playerId);
+        expect(revealing.final!.revealingAnswer).toBe("suitsupääsuke");
+    });
+
+    it("runs no clock at all on an untimed board", async () => {
+        const { host, p1 } = await writing(null);
+
+        const state = await host.until((s) => s.phase === "finalClue");
+        expect(state.timer).toBeNull();
+        expect(state.final!.closed).toBe(false);
+
+        await wait(1200);
+        // Nothing to run out: the host decides when the round moves on.
+        expect(host.latest()!.final!.closed).toBe(false);
+        expect((await p1.ask("submitFinalAnswer", { text: "hiljem" })).ok).toBe(
+            true,
+        );
+    });
+
+    it("closes the window early when the first answer goes up", async () => {
+        const { host, p1 } = await writing({
+            buzzSeconds: 1,
+            answerSeconds: 1,
+            finalSeconds: 300,
+        });
+        await p1.ask("submitFinalAnswer", { text: "suitsupääsuke" });
+
+        await host.ask("revealNextFinal");
+        const revealing = await host.until((s) => s.phase === "finalReveal");
+        expect(revealing.final!.closed).toBe(true);
+        expect(revealing.timer).toBeNull();
+
+        // Editing an answer once someone else's is on screen would be cheating.
+        expect(
+            (await p1.ask("submitFinalAnswer", { text: "muudetud" })).ok,
+        ).toBe(false);
     });
 });

@@ -71,6 +71,8 @@ export interface Room {
         order: string[];
         wagers: Record<string, number>;
         answers: Record<string, string>;
+        /** Set when the writing window has run out; no more answers accepted. */
+        closed: boolean;
         /** Whose answer is on screen right now. */
         revealing: string | null;
         results: FinalResult[];
@@ -232,6 +234,7 @@ function serializeFinal(
         participants: final.participants,
         submittedWager: Object.keys(final.wagers),
         submittedAnswer: Object.keys(final.answers),
+        closed: final.closed,
         revealing: final.revealing,
         // Revealing is the moment these stop being private -- the host cannot
         // judge an answer it cannot see.

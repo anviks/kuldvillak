@@ -202,13 +202,27 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                     Ava küsimus
                 </button>
 
-                <button
+                <div
                     v-else-if="game.state.phase === 'finalClue'"
-                    class="tap rounded-xl bg-villak-gold px-6 py-3 font-bold text-villak-ink"
-                    @click="run(revealNextFinal)"
+                    class="flex flex-wrap items-center gap-4"
                 >
-                    Näita järgmist vastust
-                </button>
+                    <button
+                        class="tap rounded-xl bg-villak-gold px-6 py-3 font-bold text-villak-ink"
+                        @click="run(revealNextFinal)"
+                    >
+                        Näita järgmist vastust
+                    </button>
+                    <p
+                        v-if="game.timer?.kind === 'final'"
+                        class="font-mono text-3xl font-black tabular-nums"
+                        :class="urgent ? 'text-red-400' : 'text-villak-gold'"
+                    >
+                        {{ countdown }}
+                    </p>
+                    <p v-else-if="game.final?.closed" class="text-white/50">
+                        Aeg läbi — vastused on lukus.
+                    </p>
+                </div>
 
                 <div
                     v-else-if="game.final?.revealing"
