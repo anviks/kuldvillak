@@ -65,3 +65,9 @@ export interface BoardSummary {
 export interface Me {
     email: string;
 }
+
+export const StartTiebreakInput = z.object({
+    question: z.string().trim().min(1).max(MAX_CLUE_TEXT_LENGTH),
+    answer: z.string().trim().min(1).max(MAX_CLUE_TEXT_LENGTH),
+});
+export type StartTiebreakInput = z.infer<typeof StartTiebreakInput>;

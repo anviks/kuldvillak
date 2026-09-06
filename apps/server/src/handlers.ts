@@ -7,6 +7,7 @@ import {
     JoinRoomInput,
     OpenClueInput,
     RejoinInput,
+    StartTiebreakInput,
     type Board,
     type ClientToServerEvents,
     type Err,
@@ -17,6 +18,7 @@ import {
     firstPlayerId,
     isBoardExhausted,
     nextClueId,
+    winnersOf,
     serialize,
     type Room,
     type RoomRegistry,
@@ -281,6 +283,16 @@ export function registerHandlers(
             const room = asHost();
             if (!room)
                 return reply(cb, fail("Ainult juht saab küsimuse sulgeda"));
+            if (room.tiebreak) {
+                room.tiebreak = null;
+                room.phase = "finished";
+                room.lockedBy = null;
+                room.lockedOut.clear();
+                room.answerRevealed = false;
+                room.lastActivity = Date.now();
+                reply(cb, OK);
+                return push(room);
+            }
             if (!room.activeClueId)
                 return reply(cb, fail("Ükski küsimus pole avatud"));
 
@@ -300,6 +312,26 @@ export function registerHandlers(
 
             const parsed = AwardInput.safeParse(input);
             if (!parsed.success) return reply(cb, fail("Vigane päring"));
+
+            if (room.tiebreak) {
+                const contender = room.lockedBy;
+                if (parsed.data.correct) {
+                    room.tiebreakWinner = contender;
+                    room.tiebreak = null;
+                    room.phase = "finished";
+                    room.lockedOut.clear();
+                } else {
+                    // Out of the tiebreaker, but no points change hands: this
+                    // settles an order, it does not add to a score.
+                    room.lockedOut.add(contender);
+                    room.phase = "clueOpen";
+                }
+                room.lockedBy = null;
+                room.answerRevealed = false;
+                room.lastActivity = Date.now();
+                reply(cb, OK);
+                return push(room);
+            }
 
             const player = room.players.get(room.lockedBy);
             const found = room.activeClueId
@@ -337,11 +369,57 @@ export function registerHandlers(
                 return reply(cb, fail("Ükski küsimus pole avatud"));
             }
 
-            // The "something went wrong, re-arm everyone" button: drops the current
-            // lock and clears lockouts so the whole table can buzz again.
+            // The "something went wrong, re-arm everyone" button. During a
+            // tiebreaker "everyone" means the contenders: clearing the set
+            // outright would let the whole table into a decider they are not
+            // part of.
             room.lockedBy = null;
-            room.lockedOut.clear();
+            room.lockedOut = room.tiebreak
+                ? new Set(
+                      [...room.players.keys()].filter(
+                          (id) => !room.tiebreak!.contenders.includes(id),
+                      ),
+                  )
+                : new Set();
             room.phase = "clueOpen";
+            room.lastActivity = Date.now();
+            reply(cb, OK);
+            push(room);
+        });
+
+        socket.on("startTiebreak", (input, cb) => {
+            const room = asHost();
+            if (!room)
+                return reply(
+                    cb,
+                    fail("Ainult juht saab lisaküsimust alustada"),
+                );
+            if (room.phase !== "finished") {
+                return reply(cb, fail("Mäng pole veel läbi"));
+            }
+
+            const contenders = winnersOf(room);
+            if (contenders.length < 2) {
+                return reply(cb, fail("Viiki pole"));
+            }
+
+            const parsed = StartTiebreakInput.safeParse(input);
+            if (!parsed.success) {
+                return reply(cb, fail("Küsimus ja vastus on vajalikud"));
+            }
+
+            room.tiebreak = { ...parsed.data, contenders };
+            room.tiebreakWinner = null;
+            room.phase = "clueOpen";
+            room.lockedBy = null;
+            room.answerRevealed = false;
+            // Everyone who is not tied sits this one out: it would be odd for
+            // a third-placed player to decide who wins.
+            room.lockedOut = new Set(
+                [...room.players.keys()].filter(
+                    (id) => !contenders.includes(id),
+                ),
+            );
             room.lastActivity = Date.now();
             reply(cb, OK);
             push(room);

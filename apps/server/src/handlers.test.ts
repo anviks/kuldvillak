@@ -847,3 +847,156 @@ describe("ending a game", () => {
         expect((await host.ask("openClue", { clueId })).ok).toBe(false);
     });
 });
+
+/** A finished game where two players are level at the top and one is not. */
+async function tiedGame() {
+    const host = await open(HOST_USER);
+    const created = await host.ask("createRoom", {
+        boardId: server.demoBoardId,
+    });
+    const p1 = await open();
+    const j1 = await p1.ask("joinRoom", { code: created.code, name: "Mari" });
+    const p2 = await open();
+    const j2 = await p2.ask("joinRoom", { code: created.code, name: "Jaan" });
+    const p3 = await open();
+    const j3 = await p3.ask("joinRoom", { code: created.code, name: "Liis" });
+
+    await host.ask("startGame");
+    const board = await host.until((s) => s.phase === "board");
+
+    // Give Liis a losing score so she is not a contender.
+    await host.ask("openClue", { clueId: board.categories[0]!.clues[0]!.id });
+    p3.buzz();
+    await host.until((s) => s.phase === "locked");
+    await host.ask("award", { correct: false });
+    await host.ask("closeClue");
+    await host.until((s) => s.phase === "board");
+
+    await host.ask("endGame");
+    const finished = await host.until((s) => s.phase === "finished");
+    expect(finished.winnerIds).toHaveLength(2);
+
+    return { host, p1, p2, p3, j1, j2, j3 };
+}
+
+const TIEBREAK = { question: "Eesti pealinn", answer: "Mis on Tallinn?" };
+
+describe("breaking a tie", () => {
+    it("offers no tiebreaker when the top score is not shared", async () => {
+        const { host, p1, clueId } = await seatedGame();
+        await host.ask("openClue", { clueId });
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: true });
+        await host.ask("endGame");
+        await host.until((s) => s.phase === "finished");
+
+        expect((await host.ask("startTiebreak", TIEBREAK)).ok).toBe(false);
+    });
+
+    it("refuses to start one before the game is over", async () => {
+        const { host } = await seatedGame();
+        expect((await host.ask("startTiebreak", TIEBREAK)).ok).toBe(false);
+    });
+
+    it("puts the typed clue on screen without a score attached", async () => {
+        const { host, p1 } = await tiedGame();
+        expect((await host.ask("startTiebreak", TIEBREAK)).ok).toBe(true);
+
+        const state = await p1.until((s) => s.tiebreak);
+        expect(state.activeClue!.question).toBe(TIEBREAK.question);
+        expect(state.activeClue!.value).toBe(0);
+        // Still hidden from players until the host reveals it.
+        expect(state.activeClue!.answer).toBeUndefined();
+    });
+
+    it("locks out everyone who was not tied", async () => {
+        const { host, p3, j3 } = await tiedGame();
+        await host.ask("startTiebreak", TIEBREAK);
+        const state = await host.until((s) => s.tiebreak);
+        expect(state.lockedOut).toContain(j3.playerId);
+
+        p3.buzz();
+        await wait(100);
+        expect(host.latest()!.lockedBy).toBeNull();
+    });
+
+    it("gives the win to the first correct answer, scores untouched", async () => {
+        const { host, p2, j2 } = await tiedGame();
+        const scoresBefore = host
+            .latest()!
+            .players.map((p) => `${p.id}:${p.score}`)
+            .sort();
+
+        await host.ask("startTiebreak", TIEBREAK);
+        await host.until((s) => s.tiebreak);
+        p2.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: true });
+
+        const state = await host.until((s) => s.phase === "finished");
+        expect(state.winnerIds).toEqual([j2.playerId]);
+        expect(state.tiebreak).toBe(false);
+        expect(state.players.map((p) => `${p.id}:${p.score}`).sort()).toEqual(
+            scoresBefore,
+        );
+    });
+
+    it("eliminates a wrong answerer and leaves it to the other", async () => {
+        const { host, p1, p2, j1, j2 } = await tiedGame();
+        await host.ask("startTiebreak", TIEBREAK);
+        await host.until((s) => s.tiebreak);
+
+        p1.buzz();
+        await host.until((s) => s.phase === "locked");
+        await host.ask("award", { correct: false });
+
+        const after = await host.until((s) => s.phase === "clueOpen");
+        expect(after.lockedOut).toContain(j1.playerId);
+        // No points changed hands: this settles a placing, not a score.
+        expect(after.players.find((p) => p.id === j1.playerId)!.score).toBe(0);
+
+        p1.buzz();
+        await wait(50);
+        p2.buzz();
+        const locked = await host.until((s) => s.phase === "locked");
+        expect(locked.lockedBy).toBe(j2.playerId);
+    });
+
+    it("re-arms only the contenders, never the whole table", async () => {
+        const { host, p3, j1, j2, j3 } = await tiedGame();
+        await host.ask("startTiebreak", TIEBREAK);
+        await host.until((s) => s.tiebreak);
+
+        p3.buzz();
+        await host.ask("resetBuzzer");
+        const state = await host.until((s) => s.tiebreak);
+
+        expect(state.lockedOut).toContain(j3.playerId);
+        expect(state.lockedOut).not.toContain(j1.playerId);
+        expect(state.lockedOut).not.toContain(j2.playerId);
+    });
+
+    it("returns to the finished game when abandoned", async () => {
+        const { host } = await tiedGame();
+        await host.ask("startTiebreak", TIEBREAK);
+        await host.until((s) => s.tiebreak);
+
+        expect((await host.ask("closeClue")).ok).toBe(true);
+        const state = await host.until((s) => s.phase === "finished");
+        expect(state.tiebreak).toBe(false);
+        expect(state.winnerIds).toHaveLength(2);
+    });
+
+    it("refuses a tiebreaker from a player socket", async () => {
+        const { p1 } = await tiedGame();
+        expect((await p1.ask("startTiebreak", TIEBREAK)).ok).toBe(false);
+    });
+
+    it("needs both a question and an answer", async () => {
+        const { host } = await tiedGame();
+        expect(
+            (await host.ask("startTiebreak", { question: "", answer: "" })).ok,
+        ).toBe(false);
+    });
+});

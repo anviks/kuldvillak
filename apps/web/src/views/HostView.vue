@@ -13,12 +13,23 @@ import {
     resetBuzzer,
     revealAnswer,
     startGame,
+    startTiebreak,
 } from "../socket";
 import { socket } from "../socket";
 
 const props = defineProps<{ code: string }>();
 const game = useGameStore();
 const problem = ref<string | null>(null);
+const tiebreakQuestion = ref("");
+const tiebreakAnswer = ref("");
+
+async function beginTiebreak() {
+    await run(() =>
+        startTiebreak(tiebreakQuestion.value, tiebreakAnswer.value),
+    );
+    tiebreakQuestion.value = "";
+    tiebreakAnswer.value = "";
+}
 
 const joinUrl = computed(() => `${location.origin}/play/${props.code}`);
 const boardUrl = computed(() => `${location.origin}/screen/${props.code}`);
@@ -153,6 +164,37 @@ async function run(action: () => Promise<{ ok: boolean; error?: string }>) {
                         </span>
                     </li>
                 </ol>
+
+                <!-- Offered only on a shared top score; typed here rather than
+                     authored, since most games never reach it. -->
+                <div
+                    v-if="game.state.winnerIds.length > 1"
+                    class="space-y-3 rounded-2xl bg-villak-deep p-5"
+                >
+                    <p class="font-bold text-villak-gold">
+                        Viik — lisaküsimus otsustab
+                    </p>
+                    <input
+                        v-model="tiebreakQuestion"
+                        placeholder="Küsimus"
+                        class="w-full rounded-lg bg-white/5 px-3 py-2 placeholder:text-white/25 focus:ring-2 focus:ring-villak-gold focus:outline-none"
+                    />
+                    <input
+                        v-model="tiebreakAnswer"
+                        placeholder="Vastus"
+                        class="w-full rounded-lg bg-white/5 px-3 py-2 placeholder:text-white/25 focus:ring-2 focus:ring-villak-gold focus:outline-none"
+                        @keyup.enter="beginTiebreak"
+                    />
+                    <button
+                        class="tap rounded-xl bg-villak-gold px-5 py-3 font-bold text-villak-ink disabled:opacity-40"
+                        :disabled="
+                            !tiebreakQuestion.trim() || !tiebreakAnswer.trim()
+                        "
+                        @click="beginTiebreak"
+                    >
+                        Alusta lisaküsimust
+                    </button>
+                </div>
             </section>
 
             <!-- Board -->

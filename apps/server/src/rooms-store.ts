@@ -19,6 +19,8 @@ interface PersistedRoom {
     lockedOut: string[];
     control: string | null;
     answerRevealed: boolean;
+    tiebreak: Room["tiebreak"];
+    tiebreakWinner: string | null;
     used: string[];
     players: { id: string; name: string; score: number; token: string }[];
     lastActivity: number;
@@ -35,6 +37,8 @@ function serialize(room: Room): PersistedRoom {
         lockedOut: [...room.lockedOut],
         control: room.control,
         answerRevealed: room.answerRevealed,
+        tiebreak: room.tiebreak,
+        tiebreakWinner: room.tiebreakWinner,
         used: [...room.used],
         players: [...room.players.values()].map((p) => ({
             id: p.id,
@@ -68,6 +72,9 @@ function deserialize(saved: PersistedRoom): Room {
         lockedOut: new Set(saved.lockedOut),
         control: saved.control,
         answerRevealed: saved.answerRevealed,
+        // Older rows predate the tiebreaker; absent means there wasn't one.
+        tiebreak: saved.tiebreak ?? null,
+        tiebreakWinner: saved.tiebreakWinner ?? null,
         used: new Set(saved.used),
         watchers: new Set(),
         lastActivity: saved.lastActivity,

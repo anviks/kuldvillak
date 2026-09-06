@@ -119,6 +119,11 @@ export interface GameState {
      */
     screenConnected: boolean;
     /**
+     * Set while a tiebreaker is being played. The clue is not on the board, so
+     * it arrives through activeClue like any other, but nothing is scored.
+     */
+    tiebreak: boolean;
+    /**
      * Who won, once the game is finished; empty before that. More than one on
      * a tie, which the room can settle however it likes.
      */

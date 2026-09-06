@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH } from "./game";
+import { StartTiebreakInput } from "./boards";
 import type { GameState } from "./game";
 
 const roomCode = z.string().trim().toUpperCase().length(ROOM_CODE_LENGTH);
@@ -83,6 +84,11 @@ export interface ClientToServerEvents {
     resetBuzzer: (cb: (res: ActionResult) => void) => void;
     /** Stops the game early; it otherwise ends when the last clue is judged. */
     endGame: (cb: (res: ActionResult) => void) => void;
+    /** Settles a shared top score with one extra clue, typed by the host. */
+    startTiebreak: (
+        input: StartTiebreakInput,
+        cb: (res: ActionResult) => void,
+    ) => void;
     /** Puts the current clue's answer on the shared screen for everyone. */
     revealAnswer: (cb: (res: ActionResult) => void) => void;
 

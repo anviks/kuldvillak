@@ -44,6 +44,18 @@ export interface Room {
     control: string | null;
     /** Set once the host pushes the current clue's answer to the room. */
     answerRevealed: boolean;
+    /**
+     * A clue typed by the host to settle a shared top score. Not on the board
+     * and never scored: it decides a placing, not points.
+     */
+    tiebreak: {
+        question: string;
+        answer: string;
+        /** The players who were tied; nobody else may buzz. */
+        contenders: string[];
+    } | null;
+    /** Set when a tiebreaker has been won, overriding the score comparison. */
+    tiebreakWinner: string | null;
     /** Socket ids of attached tabloo screens. */
     watchers: Set<string>;
     /** Clue ids already played. */
@@ -91,6 +103,10 @@ export function isBoardExhausted(room: Room): boolean {
  * happened rather than the app inventing a decider.
  */
 export function winnersOf(room: Room): string[] {
+    // A tiebreaker, once won, is the answer -- the scores are still level.
+    if (room.tiebreakWinner && room.players.has(room.tiebreakWinner)) {
+        return [room.tiebreakWinner];
+    }
     const players = [...room.players.values()];
     if (!players.length) return [];
     const best = Math.max(...players.map((p) => p.score));
@@ -99,7 +115,17 @@ export function winnersOf(room: Room): string[] {
 
 export function serialize(room: Room, isHost: boolean): GameState {
     let activeClue: ActiveClue | null = null;
-    if (room.activeClueId) {
+    if (room.tiebreak) {
+        activeClue = {
+            id: "tiebreak",
+            value: 0,
+            categoryTitle: "Lisaküsimus",
+            question: room.tiebreak.question,
+            ...(isHost || room.answerRevealed
+                ? { answer: room.tiebreak.answer }
+                : {}),
+        };
+    } else if (room.activeClueId) {
         const found = findClue(room, room.activeClueId);
         if (found) {
             activeClue = {
@@ -143,6 +169,7 @@ export function serialize(room: Room, isHost: boolean): GameState {
         lockedBy: room.lockedBy,
         lockedOut: [...room.lockedOut],
         control: room.control,
+        tiebreak: room.tiebreak !== null,
         winnerIds: room.phase === "finished" ? winnersOf(room) : [],
         answerRevealed: room.answerRevealed,
         screenConnected: room.watchers.size > 0,
@@ -177,6 +204,8 @@ export class RoomRegistry {
             lockedOut: new Set(),
             control: null,
             answerRevealed: false,
+            tiebreak: null,
+            tiebreakWinner: null,
             watchers: new Set(),
             used: new Set(),
             lastActivity: Date.now(),
