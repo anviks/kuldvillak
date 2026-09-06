@@ -134,6 +134,13 @@ export function serialize(room: Room, isHost: boolean): GameState {
 export class RoomRegistry {
     private rooms = new Map<string, Room>();
     private sweeper: NodeJS.Timeout | null = null;
+    /** Called when a room is dropped, so any stored copy goes with it. */
+    onEvict: ((code: string) => void) | null = null;
+
+    /** Takes in a room restored from a previous run. */
+    adopt(room: Room): void {
+        this.rooms.set(room.code, room);
+    }
 
     create(board: Board): Room {
         let code = generateRoomCode();
@@ -248,6 +255,7 @@ export class RoomRegistry {
                         if (player.graceTimer) clearTimeout(player.graceTimer);
                     }
                     this.rooms.delete(code);
+                    this.onEvict?.(code);
                 }
             }
         }, 60_000);

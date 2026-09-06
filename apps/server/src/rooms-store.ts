@@ -1,0 +1,107 @@
+import { eq } from "drizzle-orm";
+import type { Board, Phase } from "@kuldvillak/shared";
+import type { Db } from "./db";
+import { rooms as roomsTable } from "./db/schema";
+import type { Room } from "./rooms";
+
+/**
+ * A room as it survives a restart. Deliberately excludes everything tied to a
+ * live process -- socket ids, grace timers, attached screens -- because none of
+ * it is meaningful once that process is gone.
+ */
+interface PersistedRoom {
+    code: string;
+    hostToken: string;
+    board: Board;
+    phase: Phase;
+    activeClueId: string | null;
+    lockedBy: string | null;
+    lockedOut: string[];
+    control: string | null;
+    answerRevealed: boolean;
+    used: string[];
+    players: { id: string; name: string; score: number; token: string }[];
+    lastActivity: number;
+}
+
+function serialize(room: Room): PersistedRoom {
+    return {
+        code: room.code,
+        hostToken: room.hostToken,
+        board: room.board,
+        phase: room.phase,
+        activeClueId: room.activeClueId,
+        lockedBy: room.lockedBy,
+        lockedOut: [...room.lockedOut],
+        control: room.control,
+        answerRevealed: room.answerRevealed,
+        used: [...room.used],
+        players: [...room.players.values()].map((p) => ({
+            id: p.id,
+            name: p.name,
+            score: p.score,
+            token: p.token,
+        })),
+        lastActivity: room.lastActivity,
+    };
+}
+
+function deserialize(saved: PersistedRoom): Room {
+    return {
+        code: saved.code,
+        hostToken: saved.hostToken,
+        hostSocketId: null,
+        board: saved.board,
+        players: new Map(
+            saved.players.map((p) => [
+                p.id,
+                { ...p, socketId: null, graceTimer: null },
+            ]),
+        ),
+        // A buzzer lock cannot survive: players come back at different moments,
+        // so whoever held it did not win a race anyone else could still enter.
+        // The clue stays open so the room does not lose its place, and the
+        // wrong answers already given stay spent.
+        phase: saved.phase === "locked" ? "clueOpen" : saved.phase,
+        activeClueId: saved.activeClueId,
+        lockedBy: null,
+        lockedOut: new Set(saved.lockedOut),
+        control: saved.control,
+        answerRevealed: saved.answerRevealed,
+        used: new Set(saved.used),
+        watchers: new Set(),
+        lastActivity: saved.lastActivity,
+    };
+}
+
+export function saveRoom(db: Db, room: Room): void {
+    const state = JSON.stringify(serialize(room));
+    db.insert(roomsTable)
+        .values({ code: room.code, state, updatedAt: Date.now() })
+        .onConflictDoUpdate({
+            target: roomsTable.code,
+            set: { state, updatedAt: Date.now() },
+        })
+        .run();
+}
+
+export function deleteRoom(db: Db, code: string): void {
+    db.delete(roomsTable).where(eq(roomsTable.code, code)).run();
+}
+
+/**
+ * Rooms from a previous run. A row that cannot be parsed is dropped rather
+ * than crashing the server: one corrupt game must not stop every other one
+ * from coming back.
+ */
+export function loadRooms(db: Db): Room[] {
+    const restored: Room[] = [];
+    for (const row of db.select().from(roomsTable).all()) {
+        try {
+            restored.push(deserialize(JSON.parse(row.state) as PersistedRoom));
+        } catch {
+            deleteRoom(db, row.code);
+        }
+    }
+    return restored;
+}

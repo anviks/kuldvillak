@@ -15,6 +15,7 @@ import { createDb } from "./db";
 import { getBoard, getBoardOwner, reseedSampleBoard } from "./boards-repo";
 import { registerBoardRoutes } from "./routes/boards";
 import { registerHandlers, type SocketData } from "./handlers";
+import { deleteRoom, loadRooms, saveRoom } from "./rooms-store";
 import { RoomRegistry } from "./rooms";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -114,6 +115,11 @@ export async function buildServer(
                 : { origin: true },
     });
 
+    // Games outlive the process that was running them: a deploy or a reboot
+    // mid-game would otherwise cost everyone their scores and their room code.
+    for (const room of loadRooms(db)) registry.adopt(room);
+    registry.onEvict = (code) => deleteRoom(db, code);
+
     // Identity is resolved once per connection rather than per event. Players
     // connect without one and must keep working: only hosting needs a user.
     io.use(async (socket, next) => {
@@ -123,15 +129,21 @@ export async function buildServer(
 
     // Rooms are snapshots of a board taken at creation, so later edits to the
     // board cannot mutate a game already in progress.
-    registerHandlers(io, registry, (boardId, email) => {
-        const owner = getBoardOwner(db, boardId);
-        if (!owner) return null;
-        // Your own board, or the sample specifically -- an orphaned board is
-        // not up for grabs.
-        const allowed = owner.ownerId === email || boardId === DEMO_BOARD_ID;
-        if (!allowed) return null;
-        return getBoard(db, boardId);
-    });
+    registerHandlers(
+        io,
+        registry,
+        (boardId, email) => {
+            const owner = getBoardOwner(db, boardId);
+            if (!owner) return null;
+            // Your own board, or the sample specifically -- an orphaned board is
+            // not up for grabs.
+            const allowed =
+                owner.ownerId === email || boardId === DEMO_BOARD_ID;
+            if (!allowed) return null;
+            return getBoard(db, boardId);
+        },
+        (room) => saveRoom(db, room),
+    );
     registry.startSweeper();
 
     return {

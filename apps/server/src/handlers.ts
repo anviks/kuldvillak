@@ -66,7 +66,17 @@ export function registerHandlers(
     io: TypedServer,
     registry: RoomRegistry,
     loadBoard: (boardId: string, email: string) => Board | null,
+    persist: (room: Room) => void,
 ): void {
+    /**
+     * Clients and disk see the same change at the same moment, so a restart
+     * resumes from exactly what the room last showed.
+     */
+    function push(room: Room): void {
+        broadcast(io, room);
+        persist(room);
+    }
+
     /**
      * Releases every room this socket is attached to, in any role.
      *
@@ -85,7 +95,7 @@ export function registerHandlers(
             const hosted = registry.findHostBySocket(socket.id);
             if (!hosted) break;
             hosted.hostSocketId = null;
-            broadcast(io, hosted);
+            push(hosted);
         }
 
         for (;;) {
@@ -94,13 +104,13 @@ export function registerHandlers(
             const { room, player } = seat;
             // Hold the seat as if they had simply dropped, so a misclick does
             // not cost anyone their score.
-            registry.holdSeat(room, player, () => broadcast(io, room));
-            broadcast(io, room);
+            registry.holdSeat(room, player, () => push(room));
+            push(room);
         }
 
         for (const room of registry.watchedBy(socket.id)) {
             room.watchers.delete(socket.id);
-            broadcast(io, room);
+            push(room);
         }
 
         // Clear channel membership directly, since leaving a channel is not
@@ -134,7 +144,7 @@ export function registerHandlers(
             socket.join(roomChannel(room.code));
             socket.join(hostChannel(room.code));
             reply(cb, { ...OK, code: room.code, hostToken: room.hostToken });
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("hostRejoin", (input, cb) => {
@@ -153,7 +163,7 @@ export function registerHandlers(
             socket.join(roomChannel(room.code));
             socket.join(hostChannel(room.code));
             reply(cb, OK);
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("joinRoom", (input, cb) => {
@@ -171,7 +181,7 @@ export function registerHandlers(
             );
             socket.join(roomChannel(room.code));
             reply(cb, { ...OK, playerId: player.id, token: player.token });
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("rejoin", (input, cb) => {
@@ -190,7 +200,7 @@ export function registerHandlers(
             registry.reattach(room, player, socket.id);
             socket.join(roomChannel(room.code));
             reply(cb, OK);
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("watchRoom", (input, cb) => {
@@ -202,7 +212,7 @@ export function registerHandlers(
             socket.join(roomChannel(room.code));
             room.watchers.add(socket.id);
             reply(cb, OK);
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("startGame", (cb) => {
@@ -216,7 +226,7 @@ export function registerHandlers(
             room.control ??= firstPlayerId(room);
             room.lastActivity = Date.now();
             reply(cb, OK);
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("openClue", (input, cb) => {
@@ -251,7 +261,7 @@ export function registerHandlers(
             room.lockedOut.clear();
             room.lastActivity = Date.now();
             reply(cb, OK);
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("closeClue", (cb) => {
@@ -269,7 +279,7 @@ export function registerHandlers(
             room.lockedOut.clear();
             room.lastActivity = Date.now();
             reply(cb, OK);
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("award", (input, cb) => {
@@ -311,7 +321,7 @@ export function registerHandlers(
 
             room.lastActivity = Date.now();
             reply(cb, OK);
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("resetBuzzer", (cb) => {
@@ -329,7 +339,7 @@ export function registerHandlers(
             room.phase = "clueOpen";
             room.lastActivity = Date.now();
             reply(cb, OK);
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("revealAnswer", (cb) => {
@@ -342,7 +352,7 @@ export function registerHandlers(
             room.answerRevealed = true;
             room.lastActivity = Date.now();
             reply(cb, OK);
-            broadcast(io, room);
+            push(room);
         });
 
         socket.on("buzz", () => {
@@ -365,7 +375,7 @@ export function registerHandlers(
                 playerId: player.id,
                 name: player.name,
             });
-            broadcast(io, room);
+            push(room);
         });
 
         // Disconnecting is just detaching from everything, so it shares the

@@ -171,6 +171,17 @@ migrated without it.
   the answers and belongs on the host's own device. The console tracks whether
   a tabloo is attached and points at it while none is, so the hint disappears
   once satisfied instead of nagging.
+- **Games outlive the process running them.** Rooms are kept in memory for
+  speed but written to SQLite on every state change, and restored on boot, so a
+  deploy or a reboot mid-game does not cost everyone their scores and their room
+  code. The host and the phones reconnect through the same token machinery they
+  already use for a dropped connection.
+
+    A buzzer lock is deliberately _not_ restored. Players come back at different
+    moments, so whoever held it did not win a race the others could still have
+    entered; the clue stays open and wrong answers stay spent, but the lock is
+    released. Shutting down keeps rooms; only the idle sweeper discards them.
+
 - **A socket belongs to one room at a time.** Every attachment point releases
   whatever the socket was attached to first. Hosting a second game otherwise
   left the socket registered as host of both, and host lookups return the

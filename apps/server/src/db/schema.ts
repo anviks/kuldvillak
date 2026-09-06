@@ -46,3 +46,14 @@ export const clues = sqliteTable(
     },
     (t) => [index("clues_category_idx").on(t.categoryId, t.position)],
 );
+
+/**
+ * Live games, so a deploy or a reboot does not cost everyone their scores.
+ * Stored as one JSON blob per room: it is written on every state change and
+ * only ever read back whole, so there is nothing to gain from columns.
+ */
+export const rooms = sqliteTable("rooms", {
+    code: text("code").primaryKey(),
+    state: text("state").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+});

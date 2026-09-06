@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS clues (
     answer TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS clues_category_idx ON clues (category_id, position);
+CREATE TABLE IF NOT EXISTS rooms (
+    code TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 `;
 
 /**
