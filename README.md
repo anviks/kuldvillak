@@ -35,8 +35,8 @@ the LAN, so phones on the same wifi can reach `http://<your-ip>:5173` directly.
 ```bash
 pnpm typecheck  # tsc for the TS packages, vue-tsc for the app
 pnpm test     # server integration tests (buzz race, rejoin, host authority)
-pnpm build    # builds the Vue app into apps/web/dist
-pnpm start    # serves API + built app from a single process on :3000
+pnpm build    # bundles the server and the Vue app into apps/server/dist
+pnpm start    # runs that build: API + app from a single process on :3000
 ```
 
 ## Layout
@@ -61,9 +61,9 @@ TypeScript is pinned to **6.x on purpose**. `vue-tsc` reaches for
 `typescript/lib/tsc`, which TypeScript 7 no longer exports, so 7 breaks the
 `.vue` half of the check even though vue-tsc's peer range claims `>=5`.
 
-Nothing in `pnpm build` type-checks: Vite strips types with esbuild without
-looking at them, so a type error sails straight through the build and the
-tests. Run this separately.
+Nothing in `pnpm build` type-checks: both halves strip types with esbuild
+without looking at them, so a type error sails straight through the build and
+the tests. Run this separately.
 
 ## Board authoring
 
@@ -269,6 +269,48 @@ migrated without it.
 phone ──TLS──▶ Cloudflare edge ──▶ cloudflared ──▶ Caddy :8080 ──▶ node :3000
 ```
 
+### Building a release
+
+`pnpm build` produces `apps/server/dist`, which is the whole deployable:
+
+```
+dist/index.js            the server, bundled from source
+dist/drizzle/            migrations, applied on every start
+dist/public/             the built Vue app
+dist/package.json        runtime dependencies, pinned to exact versions
+dist/pnpm-workspace.yaml lets better-sqlite3 build its binding on install
+```
+
+Only our own code is bundled. Dependencies stay external and are installed at
+the destination, because `better-sqlite3` is a native module and has to be
+built wherever it actually runs. Versions are pinned to exactly what was
+installed at build time — the lockfile does not travel with the artifact, so
+without pinning a deploy could resolve something that was never tested.
+
+**Production does not run the source tree.** It used to: `start` was
+`tsx src/index.ts`, which meant the dev toolchain and the dev `node_modules`
+had to be present on the server, and the deployment directory was the same
+directory you edited in — so a `git pull` mutated `node_modules` under a
+running process. The build removes both problems.
+
+### Installing it
+
+Deploy somewhere that is not a checkout:
+
+```bash
+pnpm install && pnpm build
+
+# node_modules lives at the destination, so it must survive the sync.
+rsync -a --delete --exclude node_modules apps/server/dist/ /srv/kuldvillak/
+
+cd /srv/kuldvillak && pnpm install --prod
+sudo systemctl restart kuldvillak
+```
+
+**Keep the database outside the deploy directory.** `rsync --delete` would
+otherwise take it, and with it every board anyone has written. The unit below
+puts it in `/var/lib/kuldvillak` via `DATABASE_PATH`.
+
 **Caddyfile** — TLS is terminated at the Cloudflare edge, so this block is plain HTTP.
 Caddy v2 proxies WebSocket upgrades automatically; no extra config needed.
 
@@ -278,11 +320,11 @@ Caddy v2 proxies WebSocket upgrades automatically; no extra config needed.
 }
 ```
 
-**~/.cloudflared/config.yml**
+**/etc/cloudflared/config.yml**
 
 ```yaml
 tunnel: <tunnel-id>
-credentials-file: /home/andreas/.cloudflared/<tunnel-id>.json
+credentials-file: /etc/cloudflared/<tunnel-id>.json
 ingress:
     - hostname: kuldvillak.example.com
       service: http://127.0.0.1:8080
@@ -292,16 +334,48 @@ ingress:
 **systemd unit** (`/etc/systemd/system/kuldvillak.service`)
 
 ```ini
+[Unit]
+Description=Kuldvillak
+After=network-online.target
+Wants=network-online.target
+
 [Service]
-WorkingDirectory=/home/andreas/projects/kuldvillak
-Environment=NODE_ENV=production PORT=3000
-ExecStart=/usr/bin/env pnpm start
+WorkingDirectory=/srv/kuldvillak
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOST=127.0.0.1
+Environment=DATABASE_PATH=/var/lib/kuldvillak/kuldvillak.db
+Environment=CF_ACCESS_TEAM_DOMAIN=<team>.cloudflareaccess.com
+Environment=CF_ACCESS_AUD=<audience-tag>
+ExecStart=/usr/local/bin/node --enable-source-maps /srv/kuldvillak/index.js
 Restart=always
-User=andreas
+RestartSec=2
+User=kuldvillak
+
+# The server writes to exactly one directory, so let it reach exactly one.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/kuldvillak
 
 [Install]
 WantedBy=multi-user.target
 ```
+
+**`ExecStart` must be an absolute path to a real `node`.** A unit does not
+inherit your login shell's environment, so its `PATH` is roughly
+`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` and nothing
+else. Anything installed by a version manager — nvm, fnm, asdf, corepack — sits
+in your home directory and is simply invisible here. An `ExecStart` that reads
+`/usr/bin/env pnpm start` works every time you try it by hand and then fails on
+the next reboot. Install Node system-wide on the server and point at it
+directly; `systemctl show -p Environment kuldvillak` tells you what the service
+actually got.
+
+**`HOST=127.0.0.1`** because Caddy is the only thing that should reach the API.
+The default binds to every interface, which on a home server is more than the
+tunnel needs.
 
 ### Things to know about Cloudflare in front of a game
 
