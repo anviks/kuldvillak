@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import QrcodeVue from "qrcode.vue";
 import { useGameStore } from "../stores/game";
 import { socket, watchRoom } from "../socket";
-import { invertOnto } from "../composables/flip";
+import { invertOnto, settled } from "../composables/flip";
 
 /** The shared screen: read-only, never sends anything but `watchRoom`. */
 const props = defineProps<{ code: string }>();
@@ -54,10 +54,10 @@ function flip(el: Element, done: () => void, closing: boolean) {
 
     const to = panel.getBoundingClientRect();
     const onTile: Keyframe = {
-        transform: invertOnto(from, to),
+        ...invertOnto(from, to),
         borderRadius: "0.5rem",
     };
-    const fullSize: Keyframe = { transform: "none", borderRadius: "1.5rem" };
+    const fullSize: Keyframe = { ...settled(), borderRadius: "1.5rem" };
 
     const panelAnim = panel.animate(
         closing ? [fullSize, onTile] : [onTile, fullSize],
