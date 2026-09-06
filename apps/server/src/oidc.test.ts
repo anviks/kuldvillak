@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { io as connect } from "socket.io-client";
 import type { Board, Me } from "@kuldvillak/shared";
@@ -436,6 +436,74 @@ describe("refusing to sign in", () => {
             headers: { cookie: cookieHeader(jar) },
         });
         await expectRefused(res, "cancelled");
+    });
+});
+
+describe("refusing to start", () => {
+    /** Each case builds its own server, so the shared one is not involved. */
+    const boot = () => buildServer({ databasePath: ":memory:" });
+
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("will not run in production without a provider", async () => {
+        vi.stubEnv("NODE_ENV", "production");
+        for (const name of [
+            "OIDC_ISSUER",
+            "OIDC_CLIENT_ID",
+            "OIDC_CLIENT_SECRET",
+            "PUBLIC_URL",
+        ]) {
+            vi.stubEnv(name, "");
+        }
+
+        // The alternative is the development authenticator, which treats every
+        // visitor as signed in. Declining to start is the only safe response.
+        await expect(boot()).rejects.toThrow(/Refusing to start/);
+    });
+
+    it("will not run with a provider but an empty allowlist", async () => {
+        vi.stubEnv("NODE_ENV", "production");
+        vi.stubEnv("OIDC_ISSUER", "https://accounts.google.com");
+        vi.stubEnv("OIDC_CLIENT_ID", "id");
+        vi.stubEnv("OIDC_CLIENT_SECRET", "secret");
+        vi.stubEnv("PUBLIC_URL", "https://kuldvillak.example.com");
+        vi.stubEnv("AUTH_ALLOWED_EMAILS", "");
+
+        // Nobody could sign in, including the owner, and the failure would
+        // only show up the next time they tried to host.
+        await expect(boot()).rejects.toThrow(/AUTH_ALLOWED_EMAILS/);
+    });
+
+    it("starts in production once it is configured", async () => {
+        vi.stubEnv("NODE_ENV", "production");
+        vi.stubEnv("OIDC_ISSUER", "https://accounts.google.com");
+        vi.stubEnv("OIDC_CLIENT_ID", "id");
+        vi.stubEnv("OIDC_CLIENT_SECRET", "secret");
+        vi.stubEnv("PUBLIC_URL", "https://kuldvillak.example.com");
+        vi.stubEnv("AUTH_ALLOWED_EMAILS", "you@example.com");
+
+        const built = await boot();
+        // Nothing is fetched from the provider until somebody signs in, so
+        // booting must not depend on it being reachable.
+        await built.close();
+    });
+
+    it("builds the redirect URI from the public URL", async () => {
+        vi.stubEnv("NODE_ENV", "production");
+        vi.stubEnv("OIDC_ISSUER", provider.issuer);
+        vi.stubEnv("OIDC_CLIENT_ID", "kuldvillak-test");
+        vi.stubEnv("OIDC_CLIENT_SECRET", "shh");
+        vi.stubEnv("PUBLIC_URL", "https://kuldvillak.example.com");
+        vi.stubEnv("AUTH_ALLOWED_EMAILS", OWNER);
+
+        const built = await boot();
+        const res = await built.app.inject({ url: "/api/auth/login" });
+        const authorize = new URL(res.headers.location as string);
+        // Must match what is registered with the provider, exactly.
+        expect(authorize.searchParams.get("redirect_uri")).toBe(
+            "https://kuldvillak.example.com/api/auth/callback",
+        );
+        await built.close();
     });
 });
 
