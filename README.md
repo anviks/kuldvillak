@@ -161,6 +161,13 @@ migrated without it.
   relying on the tiles being disabled. This is the one rule that _is_ enforced
   rather than advisory, because the mistake it prevents is irreversible: an
   opened clue is spoiled and cannot be un-seen.
+- **A buzz is a tap, not a contact.** Firing on `pointerdown` treats the first
+  frame of a scroll drag or a pinch as a press, because at that instant the
+  three are indistinguishable. Firing on release instead would register a
+  slammed-and-held buzzer only when the player finally let go. So a press fires
+  at whichever comes first -- release, or a short hold -- and is abandoned if it
+  travels too far or gains a second finger. `createTapDetector` owns that, and
+  is tested without a DOM.
 - **Answers reach players only when the host reveals them.** The host socket
   always carries the answer, since judging needs it; everyone else gets the
   same state with `answer` stripped until the host pushes it to the tabloo --

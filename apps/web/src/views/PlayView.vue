@@ -5,6 +5,7 @@ import { MAX_NAME_LENGTH } from "@kuldvillak/shared";
 import { useGameStore } from "../stores/game";
 import { clearIdentity, loadIdentity, saveIdentity } from "../identity";
 import { buzz, joinRoom, rejoin, socket } from "../socket";
+import { createTapDetector } from "../composables/tap";
 
 const props = defineProps<{ code: string }>();
 const game = useGameStore();
@@ -86,14 +87,19 @@ async function join() {
     if (wakeLockSupported.value) requestWakeLock("screen").catch(() => {});
 }
 
-function onBuzz(event: PointerEvent) {
-    // Ignore a second finger and non-primary mouse buttons; the first press
-    // is the one that counts.
-    if (!event.isPrimary || event.button !== 0) return;
-    if (!armed.value) return;
-    buzz();
-    navigator.vibrate?.(60);
-}
+/**
+ * Contact alone says nothing: the same first frame begins a tap, a scroll drag
+ * and a pinch. The detector waits just long enough to tell them apart, while
+ * still firing on a press that is held rather than released.
+ */
+const tap = createTapDetector({
+    onTap: () => {
+        if (!armed.value) return;
+        buzz();
+        navigator.vibrate?.(60);
+    },
+});
+onBeforeUnmount(tap.cancel);
 </script>
 
 <template>
@@ -150,9 +156,10 @@ function onBuzz(event: PointerEvent) {
             </header>
 
             <!--
-        pointerdown, not click: click waits for the gesture to finish, which is
-        dead weight in a race decided by arrival order at the server.
-      -->
+                Not a plain click: click fires after the whole gesture, and on
+                touch it arrives late enough to lose a race decided by arrival
+                order at the server. See createTapDetector.
+            -->
             <button
                 class="buzz m-5 flex flex-1 flex-col items-center justify-center rounded-[2.5rem] text-center transition-transform duration-75"
                 :class="{
@@ -162,7 +169,11 @@ function onBuzz(event: PointerEvent) {
                     'bg-white/5 text-white/30':
                         !armed && !iHaveTheBuzzer && !lockedOut,
                 }"
-                @pointerdown.prevent="onBuzz"
+                @pointerdown.prevent="tap.down"
+                @pointermove="tap.move"
+                @pointerup="tap.up"
+                @pointercancel="tap.cancel"
+                @pointerleave="tap.cancel"
             >
                 <span class="text-5xl font-black uppercase tracking-tight">
                     <template v-if="iHaveTheBuzzer">Sina vastad!</template>
