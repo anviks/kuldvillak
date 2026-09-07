@@ -21,9 +21,9 @@ export const boards = sqliteTable(
          * and the defaults mean an existing board simply becomes timed.
          */
         timed: integer("timed", { mode: "boolean" }).notNull().default(true),
-        buzzSeconds: integer("buzz_seconds").notNull().default(5),
-        answerSeconds: integer("answer_seconds").notNull().default(5),
-        finalSeconds: integer("final_seconds").notNull().default(30),
+        buzzSeconds: integer("buzz_seconds").notNull().default(10),
+        answerSeconds: integer("answer_seconds").notNull().default(10),
+        finalSeconds: integer("final_seconds").notNull().default(60),
         createdAt: integer("created_at").notNull(),
         updatedAt: integer("updated_at").notNull(),
     },
