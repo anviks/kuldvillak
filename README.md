@@ -121,6 +121,21 @@ Migrations are applied on startup and recorded in `__drizzle_migrations`, so
 each runs exactly once, in order. **Review the generated SQL**: SQLite cannot
 alter a column in place, so anything beyond adding one becomes a table rebuild.
 
+**Migrations run with foreign keys off, deliberately.** A rebuild drops the old
+table, and with enforcement on that DROP performs an implicit `DELETE FROM`
+which cascades -- so replacing the `boards` table deletes every category, clue
+and final belonging to every board. The generated SQL does carry
+`PRAGMA foreign_keys=OFF`, but the migrator runs inside a transaction and that
+pragma is a no-op inside one, so `createDb` sets it where there is no
+transaction to ignore it, runs `foreign_key_check` afterwards, and turns
+enforcement back on.
+
+This is not a precaution against something imagined. Changing a column default
+on `boards` emptied 45 categories and 230 clues out of a real database, and it
+was survivable only because that data was disposable at the time. A test now
+migrates a populated old database to the current schema and asserts everything
+hanging off a board is still there.
+
 This replaced a stateless approach that inspected the current shape on each boot
 and inferred what to do. It caused two incidents -- an index created before the
 column it indexed, and a data fix gated on the presence of an old column, which
