@@ -692,7 +692,10 @@ describe("timer settings", () => {
             payload: { timers },
         });
 
-    it("start on, at the show's pacing", async () => {
+    it("start on, at whatever DEFAULT_TIMERS says", async () => {
+        // The column defaults say the same thing, but nothing reads them for a
+        // new board -- so this is the assertion that keeps the pacing an edit
+        // in one file rather than a table rebuild.
         const board = await newBoard();
         expect(board.timers).toEqual(DEFAULT_TIMERS);
     });

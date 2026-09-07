@@ -21,6 +21,13 @@ export const boards = sqliteTable(
          * and the defaults mean an existing board simply becomes timed.
          */
         timed: integer("timed", { mode: "boolean" }).notNull().default(true),
+        /**
+         * These defaults are what boards created before timers existed were
+         * given. New boards do not use them -- createBoard writes DEFAULT_TIMERS
+         * explicitly -- so changing a number here changes nothing except the
+         * schema, and costs a full table rebuild to do it. Change
+         * DEFAULT_TIMERS instead.
+         */
         buzzSeconds: integer("buzz_seconds").notNull().default(10),
         answerSeconds: integer("answer_seconds").notNull().default(10),
         finalSeconds: integer("final_seconds").notNull().default(60),

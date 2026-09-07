@@ -94,11 +94,17 @@ export interface TimerState {
     totalMs: number;
 }
 
-/** Roughly the show's pacing, and the shape a new board starts with. */
+/**
+ * What a new board starts with, and the only place these numbers live.
+ *
+ * The database columns carry defaults too, but nothing relies on them:
+ * createBoard writes these values explicitly, so changing the pacing is an edit
+ * here and not a schema migration.
+ */
 export const DEFAULT_TIMERS: TimerSettings = {
-    buzzSeconds: 5,
-    answerSeconds: 5,
-    finalSeconds: 30,
+    buzzSeconds: 10,
+    answerSeconds: 10,
+    finalSeconds: 60,
 };
 
 /** Long enough for a slow phone, short enough to stay a limit. */

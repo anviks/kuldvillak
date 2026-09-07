@@ -3,6 +3,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import {
     DEFAULT_CATEGORY_COUNT,
     DEFAULT_ROW_COUNT,
+    DEFAULT_TIMERS,
     DEMO_BOARD_ID,
     MAX_ROUNDS,
     roundCount,
@@ -34,6 +35,11 @@ export function createBoard(
                 id,
                 title: opts.title ?? "Uus tabel",
                 ownerId: opts.ownerId,
+                // Written rather than left to the column defaults, so the
+                // pacing a new board starts with is decided in one place and
+                // changing it does not mean migrating the schema.
+                timed: true,
+                ...DEFAULT_TIMERS,
                 createdAt: now,
                 updatedAt: now,
             })

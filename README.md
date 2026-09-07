@@ -573,9 +573,15 @@ Three windows, all in seconds and all authored on the board:
 
 | Window       | Default | Starts when                |
 | ------------ | ------- | -------------------------- |
-| Buzz         | 5       | the host opens the buzzers |
-| Answer       | 5       | someone takes the lock     |
-| Final answer | 30      | the final clue appears     |
+| Buzz         | 10      | the host opens the buzzers |
+| Answer       | 10      | someone takes the lock     |
+| Final answer | 60      | the final clue appears     |
+
+Those defaults live in `DEFAULT_TIMERS` in `packages/shared`, and only there.
+The `boards` columns carry defaults as well, but they are what boards created
+before timers existed were given -- `createBoard` writes the shared values
+explicitly, so changing the pacing is an edit to one constant rather than a
+schema change and a table rebuild.
 
 **The buzzers do not open with the clue.** The host puts the clue up, reads it
 aloud, then presses _Nupud vabaks_. Starting the window at clue-open would
