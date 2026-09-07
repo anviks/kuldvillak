@@ -1,0 +1,32 @@
+# Its own file rather than a service in the proxy stack: deploying the app
+# should never mean touching the thing that routes to it. They meet on the
+# `proxy` network, which already exists for exactly this.
+services:
+    kuldvillak:
+        build: .
+        image: kuldvillak:latest
+        container_name: kuldvillak
+        restart: unless-stopped
+        # Deployment-specific values and the client secret; see .env.example.
+        env_file: [.env]
+        volumes:
+            # The database, its -wal and -shm sidecars, and nothing else.
+            - /var/lib/kuldvillak:/data
+            # The directory, deliberately, not the file inside it. Bind-mounting
+            # a single file binds an inode, and editors save by writing a new
+            # file and renaming over the old one -- so the container would go on
+            # reading the original for as long as it ran, and the allowlist
+            # would appear to ignore every edit.
+            - /etc/kuldvillak:/etc/kuldvillak:ro
+        networks: [proxy]
+
+        # The container equivalent of what the systemd unit was asserting.
+        # If it ever refuses to start, read_only is the first line to suspect.
+        read_only: true
+        tmpfs: [/tmp]
+        cap_drop: [ALL]
+        security_opt: ["no-new-privileges:true"]
+
+networks:
+    proxy:
+        external: true
