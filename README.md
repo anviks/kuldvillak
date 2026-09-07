@@ -369,7 +369,22 @@ running process. The build removes both problems.
 
 ### Installing it
 
-Deploy somewhere that is not a checkout:
+Once, on the server:
+
+```bash
+# Owns the process and nothing else: no password, no home, no shell.
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin kuldvillak
+
+sudo install -d -m 755 /srv/kuldvillak          # the deployed build
+sudo install -d -m 755 /etc/kuldvillak          # config the service reads
+sudo install -m 644 /dev/null /etc/kuldvillak/allowed-emails
+sudo install -m 600 /dev/null /etc/kuldvillak.env   # then add the client secret
+```
+
+`/var/lib/kuldvillak` is deliberately absent from that list -- `StateDirectory=`
+in the unit creates it and gives it to the service user.
+
+Then, for each deploy, from a checkout:
 
 ```bash
 pnpm install && pnpm build
@@ -429,21 +444,67 @@ ExecStart=/usr/local/bin/node --enable-source-maps /srv/kuldvillak/index.js
 Restart=always
 RestartSec=2
 User=kuldvillak
+Group=kuldvillak
 
-# The server writes to exactly one directory, so let it reach exactly one.
+# Creates /var/lib/kuldvillak, hands it to the service user, and makes it the
+# one writable path. Everything else the server can reach is read-only.
+StateDirectory=kuldvillak
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/var/lib/kuldvillak
 
 [Install]
 WantedBy=multi-user.target
 ```
 
+### The service user
+
+Every hardening line above constrains a _user_, so running this as root would
+leave most of them decorative. The unit runs as `kuldvillak`, which owns a
+process and nothing else.
+
+| path                             | owned by      | the service needs |
+| -------------------------------- | ------------- | ----------------- |
+| `/srv/kuldvillak`                | root (deploy) | read only         |
+| `/var/lib/kuldvillak`            | `kuldvillak`  | read + write      |
+| `/etc/kuldvillak/allowed-emails` | root, 644     | read              |
+| `/etc/kuldvillak.env`            | root, 600     | nothing           |
+
+The deploy directory stays owned by whoever runs `pnpm install --prod`. The
+service can execute its own code but not rewrite it, which is what
+`ProtectSystem=strict` with a single writable state directory is claiming.
+
+**`StateDirectory=` rather than `ReadWritePaths=`.** They look interchangeable
+and are not, and the difference is a first boot that does not work.
+
+Neither option creates anything. `createDb` does try -- it `mkdir`s the
+database's parent -- but `ProtectSystem=strict` leaves `/var/lib` read-only
+except for the paths granted back, and a path granted back does not spring into
+existence, so the `mkdir` is denied. On top of that, `ReadWritePaths=` on a
+missing path is itself an error: systemd offers a `-` prefix specifically to
+make a missing path non-fatal, which is only meaningful because the default is
+not.
+
+`StateDirectory=kuldvillak` creates `/var/lib/kuldvillak`, chowns it to the
+service user, and makes it writable, so there is nothing to remember and
+nothing to get wrong.
+
 **Keep `OIDC_CLIENT_SECRET` out of the unit file.** Unit files are
 world-readable; put it in a root-owned file instead and pull it in with
 `EnvironmentFile=/etc/kuldvillak.env` (mode 600).
+
+Mode 600 owned by root is right even though the service runs as `kuldvillak`:
+`EnvironmentFile=` is read by systemd itself, as PID 1, before it drops
+privileges. The service user never opens that file and does not need to. It is
+worth knowing before loosening the permissions to fix a problem that is not
+there.
+
+`DynamicUser=yes` would avoid the `useradd` entirely and is a good fit for a
+stateless service. Not for this one: the UID changes between runs, and the whole
+state here is a SQLite file plus the `-wal` and `-shm` sidecars that have to stay
+accessible across restarts. A fixed UID is one less thing to suspect when a
+database will not open.
 
 **`ExecStart` must be an absolute path to a real `node`.** A unit does not
 inherit your login shell's environment, so its `PATH` is roughly
