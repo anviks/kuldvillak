@@ -1,0 +1,14 @@
+# Everything the build makes for itself, and everything it must never see.
+node_modules
+**/node_modules
+dist
+**/dist
+apps/server/data
+*.db
+*.db-wal
+*.db-shm
+.git
+.env
+.env.*
+!.env.example
+*.log
