@@ -1,48 +1,48 @@
 {
-  "version": "7",
-  "dialect": "sqlite",
-  "entries": [
-    {
-      "idx": 0,
-      "version": "6",
-      "when": 1788698672359,
-      "tag": "0000_normal_sersi",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "6",
-      "when": 1788702818820,
-      "tag": "0001_wise_stick",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "6",
-      "when": 1788704587712,
-      "tag": "0002_concerned_cable",
-      "breakpoints": true
-    },
-    {
-      "idx": 3,
-      "version": "6",
-      "when": 1788706502169,
-      "tag": "0003_striped_stature",
-      "breakpoints": true
-    },
-    {
-      "idx": 4,
-      "version": "6",
-      "when": 1788727041525,
-      "tag": "0004_dashing_tattoo",
-      "breakpoints": true
-    },
-    {
-      "idx": 5,
-      "version": "6",
-      "when": 1788806624472,
-      "tag": "0005_pale_cable",
-      "breakpoints": true
-    }
-  ]
+    "version": "7",
+    "dialect": "sqlite",
+    "entries": [
+        {
+            "idx": 0,
+            "version": "6",
+            "when": 1788698672359,
+            "tag": "0000_normal_sersi",
+            "breakpoints": true
+        },
+        {
+            "idx": 1,
+            "version": "6",
+            "when": 1788702818820,
+            "tag": "0001_wise_stick",
+            "breakpoints": true
+        },
+        {
+            "idx": 2,
+            "version": "6",
+            "when": 1788704587712,
+            "tag": "0002_concerned_cable",
+            "breakpoints": true
+        },
+        {
+            "idx": 3,
+            "version": "6",
+            "when": 1788706502169,
+            "tag": "0003_striped_stature",
+            "breakpoints": true
+        },
+        {
+            "idx": 4,
+            "version": "6",
+            "when": 1788727041525,
+            "tag": "0004_dashing_tattoo",
+            "breakpoints": true
+        },
+        {
+            "idx": 5,
+            "version": "6",
+            "when": 1788806624472,
+            "tag": "0005_pale_cable",
+            "breakpoints": true
+        }
+    ]
 }

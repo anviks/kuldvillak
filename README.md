@@ -337,11 +337,17 @@ migrated without it.
   are marked disconnected but keep their name and score for a 5-minute grace period,
   and the phone re-attaches with a token stored in `localStorage`.
 
-## Deployment (Cloudflare Tunnel + Caddy)
+## Deployment (Cloudflare Tunnel + a reverse proxy)
 
 ```
-phone ──TLS──▶ Cloudflare edge ──▶ cloudflared ──▶ Caddy :8080 ──▶ node :3000
+phone ──TLS──▶ Cloudflare edge ──▶ cloudflared ──▶ Caddy ──▶ node :3000
+                                   (token)         (TLS)
 ```
+
+The app is one process listening on one port. Everything before it is your own
+arrangement, and the two decisions that actually affect the app are **where the
+proxy runs** (which decides what address the app must bind) and **how the
+tunnel is configured** (which decides whether there is a file to edit at all).
 
 ### Building a release
 
@@ -400,25 +406,106 @@ sudo systemctl restart kuldvillak
 otherwise take it, and with it every board anyone has written. The unit below
 puts it in `/var/lib/kuldvillak` via `DATABASE_PATH`.
 
-**Caddyfile** — TLS is terminated at the Cloudflare edge, so this block is plain HTTP.
-Caddy v2 proxies WebSocket upgrades automatically; no extra config needed.
+### The tunnel
 
-```caddy
-:8080 {
-    reverse_proxy 127.0.0.1:3000
-}
+`cloudflared` runs in one of two modes, and which one you used decides where
+the routing lives.
+
+**Remotely managed** is the dashboard flow, and what the copy-paste install
+command from Zero Trust → Networks → Tunnels gives you. The tunnel runs from a
+token and **there is no config file on the server at all** -- which hostname
+maps to which local service is the "Public Hostname" tab in Cloudflare's UI.
+
+```yaml
+# docker-compose.yml
+cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CF_TUNNEL_TOKEN}
+    networks: [proxy]
 ```
 
-**/etc/cloudflared/config.yml**
+The catch is that the routing is invisible from the server: nothing you can
+`cat` will tell you where `kuldvillak.example.com` points. If a request is not
+arriving, that tab is the first place to look, not this repository.
+
+**Locally managed** puts the same rules in `/etc/cloudflared/config.yml` and
+runs as `cloudflared tunnel run <name>`:
 
 ```yaml
 tunnel: <tunnel-id>
 credentials-file: /etc/cloudflared/<tunnel-id>.json
 ingress:
     - hostname: kuldvillak.example.com
-      service: http://127.0.0.1:8080
+      service: http://caddy:80
     - service: http_status:404
 ```
+
+`systemctl cat cloudflared | grep ExecStart` settles which you have: a
+`--token` means remotely managed, and that file does not exist.
+
+### The reverse proxy
+
+Caddy in a container, terminating TLS itself with a real certificate over the
+Cloudflare DNS-01 challenge, so the hop from the edge to the origin is
+encrypted rather than trusted:
+
+```caddy
+(cf) {
+    tls {
+        dns cloudflare {env.CF_API_TOKEN}
+    }
+}
+
+kuldvillak.example.com {
+    import cf
+    reverse_proxy host.docker.internal:3000
+}
+```
+
+```yaml
+# docker-compose.yml
+caddy:
+    build: . # caddy-dns/cloudflare is a custom build
+    environment:
+        CF_API_TOKEN: ${CF_API_TOKEN}
+    networks: [proxy]
+    extra_hosts:
+        - "host.docker.internal:host-gateway" # Linux: reach the host
+```
+
+Caddy v2 proxies WebSocket upgrades automatically; there is nothing to add for
+Socket.IO. A Caddy running directly on the host is simpler still -- a bare
+`reverse_proxy 127.0.0.1:3000` -- and needs no `extra_hosts`, but then read the
+next section carefully, because the two arrangements need different `HOST`
+values.
+
+### Where the app listens
+
+`HOST` decides which interface the app binds, and the right answer depends
+entirely on where the proxy is:
+
+| the proxy is   | `HOST`                    |
+| -------------- | ------------------------- |
+| on the host    | `127.0.0.1`               |
+| in a container | the Docker bridge gateway |
+
+A containerised proxy reaches the host through `host-gateway`, which on Linux
+is the default bridge's gateway -- usually `172.17.0.1`, confirmed with
+`ip -4 addr show docker0`. A server bound to `127.0.0.1` is invisible from
+inside a container, so this is the one setting where copying the wrong line
+leaves the tunnel returning 502 with nothing obviously wrong anywhere.
+
+That address is not guaranteed. If Docker's default address pool is ever
+reconfigured, the bridge moves, and a service bound to the old address fails to
+start at boot rather than at the moment you change it.
+
+**Binding to the bridge reaches further than binding to loopback**: every
+container on the host can then talk to the app directly, not only the proxy.
+That is acceptable here precisely because the app authenticates every request
+itself -- reaching it directly gets you the sign-in page and nothing else.
+It would _not_ have been acceptable under Cloudflare Access, where the gate
+lived at the edge and anything that got past it was already inside.
 
 **systemd unit** (`/etc/systemd/system/kuldvillak.service`)
 
@@ -432,7 +519,7 @@ Wants=network-online.target
 WorkingDirectory=/srv/kuldvillak
 Environment=NODE_ENV=production
 Environment=PORT=3000
-Environment=HOST=127.0.0.1
+Environment=HOST=127.0.0.1    # 172.17.0.1 if the proxy is a container
 Environment=DATABASE_PATH=/var/lib/kuldvillak/kuldvillak.db
 Environment=PUBLIC_URL=https://kuldvillak.example.com
 Environment=OIDC_ISSUER=https://accounts.google.com
@@ -490,6 +577,10 @@ not.
 service user, and makes it writable, so there is nothing to remember and
 nothing to get wrong.
 
+Keeping `ReadWritePaths=/var/lib/kuldvillak` alongside it is harmless but says
+nothing: by the time it is evaluated the directory exists, because
+`StateDirectory=` just made it.
+
 **Keep `OIDC_CLIENT_SECRET` out of the unit file.** Unit files are
 world-readable; put it in a root-owned file instead and pull it in with
 `EnvironmentFile=/etc/kuldvillak.env` (mode 600).
@@ -516,9 +607,9 @@ the next reboot. Install Node system-wide on the server and point at it
 directly; `systemctl show -p Environment kuldvillak` tells you what the service
 actually got.
 
-**`HOST=127.0.0.1`** because Caddy is the only thing that should reach the API.
-The default binds to every interface, which on a home server is more than the
-tunnel needs.
+**`HOST`** is the one line to check against your own setup rather than copy --
+see [Where the app listens](#where-the-app-listens). The default with `HOST`
+unset is every interface, which is more than any of these arrangements needs.
 
 ### Things to know about Cloudflare in front of a game
 
