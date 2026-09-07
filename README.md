@@ -337,74 +337,128 @@ migrated without it.
   are marked disconnected but keep their name and score for a 5-minute grace period,
   and the phone re-attaches with a token stored in `localStorage`.
 
-## Deployment (Cloudflare Tunnel + a reverse proxy)
+## Deployment (Docker Compose behind a tunnel)
 
 ```
-phone ──TLS──▶ Cloudflare edge ──▶ cloudflared ──▶ Caddy ──▶ node :3000
-                                   (token)         (TLS)
+phone ──TLS──▶ Cloudflare edge ──▶ cloudflared ──▶ Caddy ──▶ kuldvillak:3000
+                                   (token)         (TLS)     (proxy network)
 ```
 
-The app is one process listening on one port. Everything before it is your own
-arrangement, and the two decisions that actually affect the app are **where the
-proxy runs** (which decides what address the app must bind) and **how the
-tunnel is configured** (which decides whether there is a file to edit at all).
-
-### Building a release
-
-`pnpm build` produces `apps/server/dist`, which is the whole deployable:
-
-```
-dist/index.js            the server, bundled from source
-dist/drizzle/            migrations, applied on every start
-dist/public/             the built Vue app
-dist/package.json        runtime dependencies, pinned to exact versions
-dist/pnpm-workspace.yaml lets better-sqlite3 build its binding on install
-```
-
-Only our own code is bundled. Dependencies stay external and are installed at
-the destination, because `better-sqlite3` is a native module and has to be
-built wherever it actually runs. Versions are pinned to exactly what was
-installed at build time — the lockfile does not travel with the artifact, so
-without pinning a deploy could resolve something that was never tested.
-
-**Production does not run the source tree.** It used to: `start` was
-`tsx src/index.ts`, which meant the dev toolchain and the dev `node_modules`
-had to be present on the server, and the deployment directory was the same
-directory you edited in — so a `git pull` mutated `node_modules` under a
-running process. The build removes both problems.
-
-### Installing it
-
-Once, on the server:
+Deploying is one command:
 
 ```bash
-# Owns the process and nothing else: no password, no home, no shell.
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin kuldvillak
+KULDVILLAK_HOST=user@server ./deploy.sh
+```
 
-sudo install -d -m 755 /srv/kuldvillak          # the deployed build
-sudo install -d -m 755 /etc/kuldvillak          # config the service reads
+It syncs the source, builds the image on the server, restarts the container and
+waits for its healthcheck. Once this repository has a remote, replace the rsync
+in `deploy.sh` with a `git pull` in the same place; nothing else changes.
+
+### Why an image
+
+Before this, a deploy was: build here, `scp` the `dist` folder, run
+`pnpm install --prod` there, and then argue with file permissions. The argument
+was structural. That directory held `node_modules` written by _you_ over SSH,
+read at runtime by a _different_ user, on a filesystem whose modes came from
+somewhere else entirely -- three parties with opinions about one directory.
+
+An image removes the directory from the question. The server holds no
+`node_modules`, no compiler, no pnpm, no Node and no registry login. The only
+host paths involved are two bind mounts.
+
+It also decouples the app from the server's Node. `better-sqlite3` compiles a
+binding against a particular ABI and libc; when that was the host's
+`/usr/bin/node`, an `apt upgrade` would break it and the service would die on
+its _next restart_, well after the cause. In the image, Node and the binding
+travel together.
+
+Both stages of the `Dockerfile` use the same base for that reason. Swapping the
+runtime to Alpine is the classic way to get a module that installs cleanly and
+then cannot be loaded.
+
+### What runs in the container
+
+`pnpm build` produces `apps/server/dist` -- the bundled server, the migrations,
+the built Vue app, and a manifest of runtime dependencies pinned to the exact
+versions installed at build time. The image build installs that manifest and
+keeps the result; the lockfile does not travel with it, so without pinning a
+build could resolve something that was never tested.
+
+```yaml
+volumes:
+    - /var/lib/kuldvillak:/data # the database and its -wal/-shm sidecars
+    - /etc/kuldvillak:/etc/kuldvillak:ro # the allowlist
+```
+
+**The allowlist mount is the directory, not the file.** Bind-mounting a single
+file binds an inode, and editors save by writing a new file and renaming over
+the old one -- so the container would go on reading the original for as long as
+it ran, and the allowlist would appear to ignore every edit. Mounting the
+directory is what keeps "one line and a save" true inside a container.
+
+`read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]` and
+`no-new-privileges` are the container equivalent of what the systemd unit used
+to assert. The app writes only to `/data`, which is a bind mount and stays
+writable. If the container ever refuses to start, `read_only` is the first line
+to suspect.
+
+`HOST=0.0.0.0` inside the container, which sounds worse than it is: the network
+namespace is the boundary, the container publishes no ports, and Caddy reaches
+it by name over the `proxy` network. That also retires the previous
+arrangement, where the app ran on the host and had to bind the Docker bridge
+gateway so a containerised Caddy could see it -- an address that is not
+guaranteed and whose failure mode was a service that would not start after
+some unrelated change to Docker's address pool.
+
+### Setting up the server, once
+
+```bash
+# uid 1000 is the `node` user the image runs as; a bind mount keeps host
+# ownership, so the two have to agree.
+sudo install -d -o 1000 -g 1000 /var/lib/kuldvillak
+sudo install -d -m 755 /etc/kuldvillak
 sudo install -m 644 /dev/null /etc/kuldvillak/allowed-emails
-sudo install -m 600 /dev/null /etc/kuldvillak.env   # then add the client secret
+
+sudo install -d -m 755 /srv/kuldvillak
+sudo install -m 600 .env.example /srv/kuldvillak/.env   # then fill it in
 ```
 
-`/var/lib/kuldvillak` is deliberately absent from that list -- `StateDirectory=`
-in the unit creates it and gives it to the service user.
+`.env` carries the deployment-specific values and `OIDC_CLIENT_SECRET`. It is
+gitignored, excluded from the sync, and never lands in the image -- the image
+is the same artifact wherever it runs.
 
-Then, for each deploy, from a checkout:
+**Keep the database out of `/srv/kuldvillak`.** `deploy.sh` syncs that
+directory with `--delete`, which would take the database and every board with
+it. `/var/lib/kuldvillak` is somewhere the deploy never touches.
+
+Caddy needs one line, and no `extra_hosts`:
+
+```caddy
+kuldvillak.example.com {
+    import cf
+    reverse_proxy kuldvillak:3000
+}
+```
+
+Both containers must be on the same external network:
 
 ```bash
-pnpm install && pnpm build
-
-# node_modules lives at the destination, so it must survive the sync.
-rsync -a --delete --exclude node_modules apps/server/dist/ /srv/kuldvillak/
-
-cd /srv/kuldvillak && pnpm install --prod
-sudo systemctl restart kuldvillak
+docker network create proxy   # if it does not exist yet
 ```
 
-**Keep the database outside the deploy directory.** `rsync --delete` would
-otherwise take it, and with it every board anyone has written. The unit below
-puts it in `/var/lib/kuldvillak` via `DATABASE_PATH`.
+### Rolling back
+
+`docker compose up -d --build` tags the image `latest`, so the previous one is
+still on the server until it is pruned:
+
+```bash
+ssh user@server 'docker images kuldvillak'
+```
+
+Retagging one of those and bringing the service up again is the fastest way
+back. For a rollback story that does not depend on what is still cached
+locally, build with a tag per commit and push to a registry -- worth doing if
+this ever stops being a home server.
 
 ### The tunnel
 
@@ -443,173 +497,6 @@ ingress:
 
 `systemctl cat cloudflared | grep ExecStart` settles which you have: a
 `--token` means remotely managed, and that file does not exist.
-
-### The reverse proxy
-
-Caddy in a container, terminating TLS itself with a real certificate over the
-Cloudflare DNS-01 challenge, so the hop from the edge to the origin is
-encrypted rather than trusted:
-
-```caddy
-(cf) {
-    tls {
-        dns cloudflare {env.CF_API_TOKEN}
-    }
-}
-
-kuldvillak.example.com {
-    import cf
-    reverse_proxy host.docker.internal:3000
-}
-```
-
-```yaml
-# docker-compose.yml
-caddy:
-    build: . # caddy-dns/cloudflare is a custom build
-    environment:
-        CF_API_TOKEN: ${CF_API_TOKEN}
-    networks: [proxy]
-    extra_hosts:
-        - "host.docker.internal:host-gateway" # Linux: reach the host
-```
-
-Caddy v2 proxies WebSocket upgrades automatically; there is nothing to add for
-Socket.IO. A Caddy running directly on the host is simpler still -- a bare
-`reverse_proxy 127.0.0.1:3000` -- and needs no `extra_hosts`, but then read the
-next section carefully, because the two arrangements need different `HOST`
-values.
-
-### Where the app listens
-
-`HOST` decides which interface the app binds, and the right answer depends
-entirely on where the proxy is:
-
-| the proxy is   | `HOST`                    |
-| -------------- | ------------------------- |
-| on the host    | `127.0.0.1`               |
-| in a container | the Docker bridge gateway |
-
-A containerised proxy reaches the host through `host-gateway`, which on Linux
-is the default bridge's gateway -- usually `172.17.0.1`, confirmed with
-`ip -4 addr show docker0`. A server bound to `127.0.0.1` is invisible from
-inside a container, so this is the one setting where copying the wrong line
-leaves the tunnel returning 502 with nothing obviously wrong anywhere.
-
-That address is not guaranteed. If Docker's default address pool is ever
-reconfigured, the bridge moves, and a service bound to the old address fails to
-start at boot rather than at the moment you change it.
-
-**Binding to the bridge reaches further than binding to loopback**: every
-container on the host can then talk to the app directly, not only the proxy.
-That is acceptable here precisely because the app authenticates every request
-itself -- reaching it directly gets you the sign-in page and nothing else.
-It would _not_ have been acceptable under Cloudflare Access, where the gate
-lived at the edge and anything that got past it was already inside.
-
-**systemd unit** (`/etc/systemd/system/kuldvillak.service`)
-
-```ini
-[Unit]
-Description=Kuldvillak
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-WorkingDirectory=/srv/kuldvillak
-Environment=NODE_ENV=production
-Environment=PORT=3000
-Environment=HOST=127.0.0.1    # 172.17.0.1 if the proxy is a container
-Environment=DATABASE_PATH=/var/lib/kuldvillak/kuldvillak.db
-Environment=PUBLIC_URL=https://kuldvillak.example.com
-Environment=OIDC_ISSUER=https://accounts.google.com
-Environment=OIDC_CLIENT_ID=<client id>
-Environment=AUTH_ALLOWED_EMAILS_FILE=/etc/kuldvillak/allowed-emails
-# OIDC_CLIENT_SECRET lives here, root-owned and mode 600 -- see below.
-EnvironmentFile=/etc/kuldvillak.env
-ExecStart=/usr/local/bin/node --enable-source-maps /srv/kuldvillak/index.js
-Restart=always
-RestartSec=2
-User=kuldvillak
-Group=kuldvillak
-
-# Creates /var/lib/kuldvillak, hands it to the service user, and makes it the
-# one writable path. Everything else the server can reach is read-only.
-StateDirectory=kuldvillak
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectSystem=strict
-ProtectHome=yes
-
-[Install]
-WantedBy=multi-user.target
-```
-
-### The service user
-
-Every hardening line above constrains a _user_, so running this as root would
-leave most of them decorative. The unit runs as `kuldvillak`, which owns a
-process and nothing else.
-
-| path                             | owned by      | the service needs |
-| -------------------------------- | ------------- | ----------------- |
-| `/srv/kuldvillak`                | root (deploy) | read only         |
-| `/var/lib/kuldvillak`            | `kuldvillak`  | read + write      |
-| `/etc/kuldvillak/allowed-emails` | root, 644     | read              |
-| `/etc/kuldvillak.env`            | root, 600     | nothing           |
-
-The deploy directory stays owned by whoever runs `pnpm install --prod`. The
-service can execute its own code but not rewrite it, which is what
-`ProtectSystem=strict` with a single writable state directory is claiming.
-
-**`StateDirectory=` rather than `ReadWritePaths=`.** They look interchangeable
-and are not, and the difference is a first boot that does not work.
-
-Neither option creates anything. `createDb` does try -- it `mkdir`s the
-database's parent -- but `ProtectSystem=strict` leaves `/var/lib` read-only
-except for the paths granted back, and a path granted back does not spring into
-existence, so the `mkdir` is denied. On top of that, `ReadWritePaths=` on a
-missing path is itself an error: systemd offers a `-` prefix specifically to
-make a missing path non-fatal, which is only meaningful because the default is
-not.
-
-`StateDirectory=kuldvillak` creates `/var/lib/kuldvillak`, chowns it to the
-service user, and makes it writable, so there is nothing to remember and
-nothing to get wrong.
-
-Keeping `ReadWritePaths=/var/lib/kuldvillak` alongside it is harmless but says
-nothing: by the time it is evaluated the directory exists, because
-`StateDirectory=` just made it.
-
-**Keep `OIDC_CLIENT_SECRET` out of the unit file.** Unit files are
-world-readable; put it in a root-owned file instead and pull it in with
-`EnvironmentFile=/etc/kuldvillak.env` (mode 600).
-
-Mode 600 owned by root is right even though the service runs as `kuldvillak`:
-`EnvironmentFile=` is read by systemd itself, as PID 1, before it drops
-privileges. The service user never opens that file and does not need to. It is
-worth knowing before loosening the permissions to fix a problem that is not
-there.
-
-`DynamicUser=yes` would avoid the `useradd` entirely and is a good fit for a
-stateless service. Not for this one: the UID changes between runs, and the whole
-state here is a SQLite file plus the `-wal` and `-shm` sidecars that have to stay
-accessible across restarts. A fixed UID is one less thing to suspect when a
-database will not open.
-
-**`ExecStart` must be an absolute path to a real `node`.** A unit does not
-inherit your login shell's environment, so its `PATH` is roughly
-`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` and nothing
-else. Anything installed by a version manager — nvm, fnm, asdf, corepack — sits
-in your home directory and is simply invisible here. An `ExecStart` that reads
-`/usr/bin/env pnpm start` works every time you try it by hand and then fails on
-the next reboot. Install Node system-wide on the server and point at it
-directly; `systemctl show -p Environment kuldvillak` tells you what the service
-actually got.
-
-**`HOST`** is the one line to check against your own setup rather than copy --
-see [Where the app listens](#where-the-app-listens). The default with `HOST`
-unset is every interface, which is more than any of these arrangements needs.
 
 ### Things to know about Cloudflare in front of a game
 
