@@ -20,17 +20,17 @@ export const boards = sqliteTable(
          * side table because every read of a board already fetches this row,
          * and the defaults mean an existing board simply becomes timed.
          */
-        timed: integer("timed", { mode: "boolean" }).notNull().default(true),
         /**
-         * These defaults are what boards created before timers existed were
-         * given. New boards do not use them -- createBoard writes DEFAULT_TIMERS
-         * explicitly -- so changing a number here changes nothing except the
-         * schema, and costs a full table rebuild to do it. Change
-         * DEFAULT_TIMERS instead.
+         * Deliberately without defaults. Every insert has to say what the
+         * pacing is, so a new write path cannot quietly inherit numbers from
+         * the schema -- which is how the shared DEFAULT_TIMERS and these
+         * columns came to disagree in the first place. The values a board
+         * starts with are DEFAULT_TIMERS, in one place.
          */
-        buzzSeconds: integer("buzz_seconds").notNull().default(10),
-        answerSeconds: integer("answer_seconds").notNull().default(10),
-        finalSeconds: integer("final_seconds").notNull().default(60),
+        timed: integer("timed", { mode: "boolean" }).notNull(),
+        buzzSeconds: integer("buzz_seconds").notNull(),
+        answerSeconds: integer("answer_seconds").notNull(),
+        finalSeconds: integer("final_seconds").notNull(),
         createdAt: integer("created_at").notNull(),
         updatedAt: integer("updated_at").notNull(),
     },

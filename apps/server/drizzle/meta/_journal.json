@@ -43,6 +43,13 @@
             "when": 1788806624472,
             "tag": "0005_pale_cable",
             "breakpoints": true
+        },
+        {
+            "idx": 6,
+            "version": "6",
+            "when": 1788816525113,
+            "tag": "0006_wide_mandroid",
+            "breakpoints": true
         }
     ]
 }

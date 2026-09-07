@@ -579,7 +579,11 @@ export function reseedSampleBoard(db: Db): string {
                 title: PLACEHOLDER_BOARD.title,
                 ownerId: null,
                 timed: PLACEHOLDER_BOARD.timers !== null,
-                ...(PLACEHOLDER_BOARD.timers ?? {}),
+                // Written even when the fixture ships untimed: the durations
+                // outlive the clock being off, so that switching it on returns
+                // the board to something meaningful rather than to whatever
+                // the schema happened to say.
+                ...(PLACEHOLDER_BOARD.timers ?? DEFAULT_TIMERS),
                 createdAt: now,
                 updatedAt: now,
             })
