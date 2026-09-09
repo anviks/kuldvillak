@@ -1,0 +1,157 @@
+<!doctype html>
+<!--
+  Served straight out of apps/web/public: Vite copies it verbatim, so editing
+  this file is the whole deploy. Styles are in legal.css beside it.
+
+  The contact address appears in all four legal pages as
+  andreasviks1@gmail.com. Replace it everywhere at once, or the consent screen
+  points people at nobody.
+-->
+<html lang="et">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="theme-color" content="#0b1b4d" />
+        <title>Privaatsuspõhimõtted — Kuldvillak</title>
+        <link rel="stylesheet" href="/legal.css" />
+    </head>
+    <body>
+        <main>
+            <div class="top">
+                <a class="brand" href="/">Kuldvillak</a>
+                <a href="/privacy.en.html">In English</a>
+            </div>
+
+            <h1>Privaatsuspõhimõtted</h1>
+            <p class="meta">Viimati muudetud 8. september 2026</p>
+
+            <div class="lede">
+                <h2>Lühidalt</h2>
+                <p>
+                    Kuldvillak on isiklik viktoriinirakendus, mida kasutab väike
+                    ring inimesi. Google'ilt küsitakse sinu kohta ainult
+                    kinnitatud e-posti aadress. Reklaame, analüütikat ega
+                    jälgimisküpsiseid siin ei ole ja midagi ei müüda kellelegi
+                    edasi.
+                </p>
+            </div>
+
+            <h2>Kes vastutab</h2>
+            <p>
+                Rakendust hostib eraisik enda serveris. Andmete kohta kirjuta
+                <a href="mailto:andreasviks1@gmail.com"
+                    >andreasviks1@gmail.com</a
+                >.
+            </p>
+
+            <h2>Mida kogutakse</h2>
+
+            <h3>Sisselogimisel (tabelite autorid)</h3>
+            <p>
+                Sisselogimine käib Google'i kaudu (OpenID Connect) õigustega
+                <code>openid</code> ja <code>email</code>. Sellest saab rakendus
+                teada üksnes <strong>sinu kinnitatud e-posti aadressi</strong>.
+                Sinu nime, profiilipilti, kontakte, Drive'i faile ega muud
+                Google'i konto sisu ei küsita ega salvestata. Püsivat ligipääsu
+                sinu kontole ei küsita samuti — nn refresh tokenit ei
+                salvestata, seega pärast sisselogimist ei saa rakendus sinu
+                Google'i kontos enam midagi teha.
+            </p>
+            <p>
+                E-posti aadressi hoitakse kahes kohas: sinu sessiooni juures ja
+                sinu loodud tabelite omanikuna. Sessiooniküpsise väärtust ennast
+                ei salvestata, ainult selle SHA-256 räsi — andmebaasi koopia ei
+                anna kellelegi töötavat sessiooni.
+            </p>
+
+            <h3>Tabelid</h3>
+            <p>
+                Tabelite pealkirjad, kategooriad, küsimused ja vastused, mille
+                sa ise kirjutad.
+            </p>
+
+            <h3>Mängu ajal</h3>
+            <p>
+                Nimi, mille mängija endale telefonis valib, tema punktid ja
+                nupuvajutused. Need on serveris seni, kuni mäng käib. Mänguga
+                liitumiseks kontot vaja ei ole ja Google'i kaudu sisse logima ei
+                pea.
+            </p>
+
+            <h3>Küpsised</h3>
+            <ul>
+                <li>
+                    <code>kv_session</code> — hoiab sind sisse logituna, kehtib
+                    30 päeva.
+                </li>
+                <li>
+                    <code>kv_login</code> — kehtib mõni minut sisselogimise ajal
+                    ja kaitseb seda võltsitud tagasisuunamise eest.
+                </li>
+            </ul>
+            <p>
+                Muid küpsiseid ei ole: ei analüütikat, ei reklaami, ei
+                kolmandate osapoolte jälgijaid.
+            </p>
+
+            <h3>Mängija telefonis</h3>
+            <p>
+                Mängija telefoni <code>localStorage</code>'isse jääb mängu koodi
+                järgi tema koha tunnus ja valitud nimi, et lukustunud või uuesti
+                laetud telefon satuks tagasi sama mängija juurde. Selle saab
+                kustutada brauseri andmeid tühjendades.
+            </p>
+
+            <h3>Logid</h3>
+            <p>
+                Server ja selle ees olev Cloudflare'i tunnel peavad tavalist
+                tehnilist logi: kellaaeg, päritud aadress ja IP-aadress. Seda
+                kasutatakse tõrgete otsimiseks.
+            </p>
+
+            <h2>Kui kaua andmeid hoitakse</h2>
+            <ul>
+                <li>
+                    Sessioon aegub 30 päeva pärast ja aegunud kirje
+                    kustutatakse.
+                </li>
+                <li>
+                    Pooleli jäänud sisselogimine kustutatakse kohe pärast
+                    kasutamist, hiljemalt 10 minuti pärast.
+                </li>
+                <li>
+                    Mängutuba kustutatakse, kui see on olnud 6 tundi tegevuseta.
+                </li>
+                <li>Tabelid jäävad alles, kuni autor need ise kustutab.</li>
+            </ul>
+
+            <h2>Kellega andmeid jagatakse</h2>
+            <p>
+                Mitte kellegagi — midagi ei müüda ega vahetata. Paratamatult on
+                protsessis kaks teenusepakkujat:
+                <strong>Google</strong> (sisselogimine) ja
+                <strong>Cloudflare</strong> (tunnel, mille kaudu liiklus
+                serverisse jõuab).
+            </p>
+
+            <h2>Sinu õigused</h2>
+            <p>
+                Sa saad igal ajal välja logida, mis kustutab sessiooni, ja
+                kustutada oma tabelid rakenduses endas. Kirjutades
+                <a href="mailto:andreasviks1@gmail.com"
+                    >andreasviks1@gmail.com</a
+                >
+                saad küsida, milliseid andmeid sinu kohta hoitakse, ning nõuda
+                oma e-posti aadressi ja tabelite kustutamist.
+            </p>
+
+            <h2>Muudatused</h2>
+            <p>Kui neid põhimõtteid muudetakse, muutub ka ülal olev kuupäev.</p>
+
+            <footer>
+                <a href="/">Tagasi rakendusse</a> ·
+                <a href="/terms.html">Kasutustingimused</a>
+            </footer>
+        </main>
+    </body>
+</html>

@@ -178,6 +178,26 @@ AUTH_ALLOWED_EMAILS=you@example.com,friend@example.com    # or inline
 Register `https://<your host>/api/auth/callback` as the redirect URI with the
 provider; it has to match exactly.
 
+### Publishing the Google app
+
+Google's OAuth client starts in **Testing**, where only accounts listed as test
+users can sign in at all. Publishing it removes that list; the allowlist here is
+what decides who gets in either way, so the only thing publishing changes is
+whose sign-in fails with our message rather than Google's.
+
+Publishing requires an app home page, a privacy policy link and a terms link on
+a domain verified in Search Console. Those pages are `apps/web/public/`:
+`privacy.html` and `terms.html`, with `.en.html` alongside each and `legal.css`
+shared between them. They are static files copied verbatim into the build, so
+they are served with no session and no build step between editing and shipping
+— and they describe what this app actually stores, so a change to the schema or
+the retention rules is a change to them too.
+
+The consent screen only ever needs the two non-sensitive scopes this flow asks
+for (`openid email`), so publishing takes no verification review. **Do not
+upload an app logo**: that alone puts the app into brand verification and days
+of waiting.
+
 **This replaced Cloudflare Access.** Access gated the origin at the edge, which
 was tidy, but its free tier is 50 seats on a plan that bills automatically past
 them — not something to leave pointed at a public hostname.

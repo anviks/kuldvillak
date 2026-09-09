@@ -290,5 +290,11 @@ function join() {
             {{ authProblem }}
         </p>
         <p v-if="error" class="text-center text-sm text-red-400">{{ error }}</p>
+
+        <footer class="text-center text-xs text-white/25">
+            <a href="/privacy.html" class="hover:text-white/50">Privaatsus</a>
+            <span class="px-2">·</span>
+            <a href="/terms.html" class="hover:text-white/50">Tingimused</a>
+        </footer>
     </main>
 </template>

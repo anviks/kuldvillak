@@ -1,0 +1,110 @@
+/*
+ * Shared by the four legal pages next to it. They live in public/, so Tailwind
+ * never sees them and there are no utility classes to reach for -- one plain
+ * stylesheet is the alternative to pasting the same block into every page.
+ *
+ * Colours are the app's, copied rather than imported: @theme in src/style.css
+ * is a build-time thing, and these pages have no build.
+ */
+:root {
+    color-scheme: dark;
+}
+
+body {
+    margin: 0;
+    background: #050d28;
+    color: #fff;
+    font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.65;
+}
+
+main {
+    max-width: 44rem;
+    margin: 0 auto;
+    padding: 2.5rem 1.5rem 4rem;
+}
+
+a {
+    color: #f0b323;
+}
+
+.brand {
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    text-decoration: none;
+}
+
+/* Title on the left, the other language on the right. */
+.top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    font-size: 0.9rem;
+}
+
+h1 {
+    font-size: 2rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    margin: 2rem 0 0.25rem;
+}
+
+h2 {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #f0b323;
+    margin: 2.25rem 0 0.5rem;
+}
+
+h3 {
+    font-size: 0.95rem;
+    font-weight: 700;
+    margin: 1.5rem 0 0.35rem;
+}
+
+p,
+li {
+    color: rgba(255, 255, 255, 0.85);
+}
+
+.meta {
+    color: rgba(255, 255, 255, 0.4);
+    font-size: 0.85rem;
+    margin: 0 0 2rem;
+}
+
+/* The summary box: what someone reads if they read nothing else. */
+.lede {
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 0.75rem;
+    padding: 0.25rem 1.25rem 1rem;
+}
+
+ul {
+    padding-left: 1.25rem;
+}
+
+li {
+    margin: 0.35rem 0;
+}
+
+code {
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 0.25rem;
+    padding: 0.1em 0.35em;
+    font-size: 0.9em;
+}
+
+footer {
+    margin-top: 3rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+    padding-top: 1rem;
+    font-size: 0.85rem;
+    color: rgba(255, 255, 255, 0.4);
+}
+
+footer a {
+    color: rgba(255, 255, 255, 0.6);
+}

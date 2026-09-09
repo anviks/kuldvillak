@@ -1,0 +1,149 @@
+<!doctype html>
+<!--
+  English mirror of privacy.html. The two say the same thing; change both.
+  Styles in legal.css beside this file.
+-->
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <meta name="theme-color" content="#0b1b4d" />
+        <title>Privacy Policy — Kuldvillak</title>
+        <link rel="stylesheet" href="/legal.css" />
+    </head>
+    <body>
+        <main>
+            <div class="top">
+                <a class="brand" href="/">Kuldvillak</a>
+                <a href="/privacy.html">Eesti keeles</a>
+            </div>
+
+            <h1>Privacy Policy</h1>
+            <p class="meta">Last updated 8 September 2026</p>
+
+            <div class="lede">
+                <h2>In short</h2>
+                <p>
+                    Kuldvillak is a personal quiz app used by a small circle of
+                    people. The only thing asked of Google is your verified
+                    email address. There are no ads, no analytics and no
+                    tracking cookies, and nothing is sold or passed on to
+                    anyone.
+                </p>
+            </div>
+
+            <h2>Who is responsible</h2>
+            <p>
+                This app is hosted by a private individual on their own server.
+                For anything about your data, write to
+                <a href="mailto:andreasviks1@gmail.com"
+                    >andreasviks1@gmail.com</a
+                >.
+            </p>
+
+            <h2>What is collected</h2>
+
+            <h3>When you sign in (board authors)</h3>
+            <p>
+                Sign-in goes through Google (OpenID Connect) with the
+                <code>openid</code> and <code>email</code> scopes. All the app
+                learns from it is <strong>your verified email address</strong>.
+                Your name, profile picture, contacts, Drive files and everything
+                else in your Google account are neither requested nor stored. No
+                long-lived access to your account is requested either — no
+                refresh token is stored, so once you are signed in this app can
+                do nothing further with your Google account.
+            </p>
+            <p>
+                Your email address is kept in two places: alongside your session
+                and as the owner of the boards you create. The session cookie
+                value itself is not stored, only its SHA-256 hash — a copy of
+                the database hands nobody a working session.
+            </p>
+
+            <h3>Boards</h3>
+            <p>The titles, categories, clues and answers you write yourself.</p>
+
+            <h3>While a game is running</h3>
+            <p>
+                The name a player picks on their phone, their score and their
+                buzzes. These live on the server for as long as the game does.
+                Joining a game needs no account and no Google sign-in.
+            </p>
+
+            <h3>Cookies</h3>
+            <ul>
+                <li>
+                    <code>kv_session</code> — keeps you signed in, valid for 30
+                    days.
+                </li>
+                <li>
+                    <code>kv_login</code> — lives for a few minutes during
+                    sign-in and protects it against a forged redirect.
+                </li>
+            </ul>
+            <p>
+                There are no other cookies: no analytics, no advertising, no
+                third-party trackers.
+            </p>
+
+            <h3>On a player's phone</h3>
+            <p>
+                A player's phone keeps a seat id and chosen name in
+                <code>localStorage</code>, keyed by game code, so that a phone
+                which locks or reloads comes back to the same player. Clearing
+                your browser data removes it.
+            </p>
+
+            <h3>Logs</h3>
+            <p>
+                The server and the Cloudflare tunnel in front of it keep
+                ordinary technical logs: time, requested address and IP address.
+                They are used for finding faults.
+            </p>
+
+            <h2>How long data is kept</h2>
+            <ul>
+                <li>
+                    A session expires after 30 days, and the expired row is
+                    deleted.
+                </li>
+                <li>
+                    An unfinished sign-in is deleted the moment it is used, and
+                    after 10 minutes at the latest.
+                </li>
+                <li>
+                    A game room is deleted once it has been idle for 6 hours.
+                </li>
+                <li>Boards stay until their author deletes them.</li>
+            </ul>
+
+            <h2>Who data is shared with</h2>
+            <p>
+                Nobody — nothing is sold or traded. Two service providers are
+                unavoidably involved: <strong>Google</strong> (sign-in) and
+                <strong>Cloudflare</strong> (the tunnel through which traffic
+                reaches the server).
+            </p>
+
+            <h2>Your rights</h2>
+            <p>
+                You can sign out at any time, which deletes the session, and
+                delete your own boards inside the app. Writing to
+                <a href="mailto:andreasviks1@gmail.com"
+                    >andreasviks1@gmail.com</a
+                >
+                you can ask what data is held about you, and require that your
+                email address and boards be deleted.
+            </p>
+
+            <h2>Changes</h2>
+            <p>If this policy changes, the date above changes with it.</p>
+
+            <footer>
+                <a href="/">Back to the app</a> ·
+                <a href="/terms.en.html">Terms of Service</a>
+            </footer>
+        </main>
+    </body>
+</html>
