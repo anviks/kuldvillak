@@ -1,8 +1,18 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    afterAll,
+    beforeAll,
+} from "vitest";
 import { io as connect, type Socket } from "socket.io-client";
 import type { Board, GameState, TimerSettings } from "@kuldvillak/shared";
 import type { Authenticator } from "./auth";
 import { buildServer, type BuiltServer } from "./index";
+import { openTestDatabase, resetDatabase } from "./test-db";
+import type { Database } from "./db";
 
 /** Identity comes from a test header, so "not signed in" is expressible. */
 const testAuth: Authenticator = async (headers) => {
@@ -99,9 +109,18 @@ function open(asUser?: string): Promise<Client> {
     });
 }
 
+let database: Database;
+
+beforeAll(async () => {
+    database = await openTestDatabase();
+});
+
+afterAll(() => database.close());
+
 beforeEach(async () => {
+    await resetDatabase(database);
     server = await buildServer({
-        databasePath: ":memory:",
+        database,
         authenticator: testAuth,
     });
     await server.app.listen({ port: 0, host: "127.0.0.1" });

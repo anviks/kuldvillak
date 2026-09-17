@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    afterAll,
+    beforeAll,
+} from "vitest";
 import type { Board, BoardSummary } from "@kuldvillak/shared";
 import {
     categoriesInRound,
@@ -9,6 +17,8 @@ import {
 } from "@kuldvillak/shared";
 import type { Authenticator } from "./auth";
 import { buildServer, type BuiltServer } from "./index";
+import { openTestDatabase, resetDatabase } from "./test-db";
+import type { Database } from "./db";
 
 /** Identity comes straight from a test header, so "nobody" is expressible. */
 const testAuth: Authenticator = async (headers) => {
@@ -23,9 +33,18 @@ const as = (email: string) => ({ "x-test-user": email });
 
 let server: BuiltServer;
 
+let database: Database;
+
+beforeAll(async () => {
+    database = await openTestDatabase();
+});
+
+afterAll(() => database.close());
+
 beforeEach(async () => {
+    await resetDatabase(database);
     server = await buildServer({
-        databasePath: ":memory:",
+        database,
         authenticator: testAuth,
     });
 });
@@ -264,7 +283,7 @@ describe("the ready-made board", () => {
         const first = before.json<Board>().categories[0]!.clues[0]!.question;
 
         const second = await buildServer({
-            databasePath: ":memory:",
+            database,
             authenticator: testAuth,
         });
         const after = await second.app.inject({

@@ -114,18 +114,20 @@ export async function saveSnapshot(
     code: string,
     snapshot: PersistedRoom,
 ): Promise<void> {
-    const state = JSON.stringify(snapshot);
-    db.insert(roomsTable)
+    // jsonb takes the object: stringifying it here would store a JSON string
+    // containing JSON, which reads back as text rather than as a document.
+    const state = snapshot as unknown as Record<string, unknown>;
+    await db
+        .insert(roomsTable)
         .values({ code, state, updatedAt: Date.now() })
         .onConflictDoUpdate({
             target: roomsTable.code,
             set: { state, updatedAt: Date.now() },
-        })
-        .run();
+        });
 }
 
 export async function deleteRoom(db: Db, code: string): Promise<void> {
-    db.delete(roomsTable).where(eq(roomsTable.code, code)).run();
+    await db.delete(roomsTable).where(eq(roomsTable.code, code));
 }
 
 /**
@@ -135,9 +137,9 @@ export async function deleteRoom(db: Db, code: string): Promise<void> {
  */
 export async function loadRooms(db: Db): Promise<Room[]> {
     const restored: Room[] = [];
-    for (const row of db.select().from(roomsTable).all()) {
+    for (const row of await db.select().from(roomsTable)) {
         try {
-            restored.push(deserialize(JSON.parse(row.state) as PersistedRoom));
+            restored.push(deserialize(row.state as unknown as PersistedRoom));
         } catch {
             await deleteRoom(db, row.code);
         }

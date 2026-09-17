@@ -31,14 +31,12 @@ function fingerprint(token: string): string {
 export async function createSession(db: Db, email: string): Promise<string> {
     const token = randomToken();
     const now = Date.now();
-    db.insert(sessions)
-        .values({
-            id: fingerprint(token),
-            email,
-            createdAt: now,
-            expiresAt: now + SESSION_TTL_SECONDS * 1000,
-        })
-        .run();
+    await db.insert(sessions).values({
+        id: fingerprint(token),
+        email,
+        createdAt: now,
+        expiresAt: now + SESSION_TTL_SECONDS * 1000,
+    });
     return token;
 }
 
@@ -47,31 +45,29 @@ export async function findSession(
     db: Db,
     token: string,
 ): Promise<string | null> {
-    const row = db
+    const [row] = await db
         .select()
         .from(sessions)
         .where(eq(sessions.id, fingerprint(token)))
-        .get();
+        .limit(1);
     if (!row) return null;
 
     if (row.expiresAt <= Date.now()) {
         // Expired rows are dropped on sight rather than waiting for a sweep,
         // so an expired session cannot be resurrected by a clock change.
-        db.delete(sessions).where(eq(sessions.id, row.id)).run();
+        await db.delete(sessions).where(eq(sessions.id, row.id));
         return null;
     }
     return row.email;
 }
 
 export async function deleteSession(db: Db, token: string): Promise<void> {
-    db.delete(sessions)
-        .where(eq(sessions.id, fingerprint(token)))
-        .run();
+    await db.delete(sessions).where(eq(sessions.id, fingerprint(token)));
 }
 
 /** Signs out everywhere. */
 export async function deleteSessionsFor(db: Db, email: string): Promise<void> {
-    db.delete(sessions).where(eq(sessions.email, email)).run();
+    await db.delete(sessions).where(eq(sessions.email, email));
 }
 
 export interface AuthFlow {
@@ -91,9 +87,9 @@ export async function createAuthFlow(
         codeVerifier: randomToken(),
         redirectTo,
     };
-    db.insert(authFlows)
-        .values({ ...flow, expiresAt: Date.now() + FLOW_TTL_SECONDS * 1000 })
-        .run();
+    await db
+        .insert(authFlows)
+        .values({ ...flow, expiresAt: Date.now() + FLOW_TTL_SECONDS * 1000 });
     return flow;
 }
 
@@ -105,13 +101,13 @@ export async function consumeAuthFlow(
     db: Db,
     state: string,
 ): Promise<AuthFlow | null> {
-    const row = db
+    const [row] = await db
         .select()
         .from(authFlows)
         .where(eq(authFlows.state, state))
-        .get();
+        .limit(1);
     if (!row) return null;
-    db.delete(authFlows).where(eq(authFlows.state, state)).run();
+    await db.delete(authFlows).where(eq(authFlows.state, state));
     if (row.expiresAt <= Date.now()) return null;
     return {
         state: row.state,
@@ -124,6 +120,6 @@ export async function consumeAuthFlow(
 /** Housekeeping for rows nobody will ever come back for. */
 export async function sweepExpired(db: Db): Promise<void> {
     const now = Date.now();
-    db.delete(sessions).where(lt(sessions.expiresAt, now)).run();
-    db.delete(authFlows).where(lt(authFlows.expiresAt, now)).run();
+    await db.delete(sessions).where(lt(sessions.expiresAt, now));
+    await db.delete(authFlows).where(lt(authFlows.expiresAt, now));
 }

@@ -9,8 +9,8 @@ import type {
     ServerToClientEvents,
 } from "@kuldvillak/shared";
 import { devAuth, sessionAuth, type Authenticator } from "./auth";
-import { DEFAULT_DB_PATH, WEB_DIST } from "./paths";
-import { createDb, type Db } from "./db";
+import { DEFAULT_DATABASE_URL, WEB_DIST } from "./paths";
+import { createDb, type Database, type Db } from "./db";
 import { emailAllowList, fileAllowList, type AllowList } from "./allowlist";
 import { OidcClient, type OidcConfig } from "./oidc";
 import { registerAuthRoutes } from "./routes/auth";
@@ -117,12 +117,21 @@ export interface BuiltServer {
 export async function buildServer(
     opts: {
         logger?: boolean;
-        databasePath?: string;
+        databaseUrl?: string;
         /** Injected by tests so identities can be controlled directly. */
         authenticator?: Authenticator;
         /** Injected by tests, which stand up their own identity provider. */
         oidc?: OidcConfig;
         allowedEmails?: string[];
+        /**
+         * An already-open database to use instead of connecting.
+         *
+         * Tests share one per file. Postgres is a real server even when it is
+         * PGlite running in-process, and starting one per test costs seconds
+         * each; sharing one and emptying it between tests costs milliseconds.
+         * An injected database is not closed here, because this did not open it.
+         */
+        database?: Database;
     } = {},
 ): Promise<BuiltServer> {
     const app = Fastify({ logger: opts.logger ?? false });
@@ -130,9 +139,15 @@ export async function buildServer(
     const writes = createWriteQueue((error, code) =>
         app.log.error({ err: error, code }, "failed to save room"),
     );
-    const { db, sqlite } = createDb(
-        opts.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DB_PATH,
-    );
+    const database =
+        opts.database ??
+        (await createDb(
+            opts.databaseUrl ??
+                process.env.DATABASE_URL ??
+                DEFAULT_DATABASE_URL,
+        ));
+    const db = database.db;
+    const closeDb = opts.database ? async () => {} : database.close;
     const demoBoardId = await reseedSampleBoard(db);
 
     const resolved = resolveAuth(db, opts);
@@ -230,7 +245,7 @@ export async function buildServer(
             registry.clear();
             await io.close();
             await app.close();
-            sqlite.close();
+            await closeDb();
         },
     };
 }

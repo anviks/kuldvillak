@@ -19,14 +19,14 @@ const HOST_USER = "host@example.com";
  * process holding the rooms in memory goes away.
  */
 let dir: string;
-let dbPath: string;
+let dbUrl: string;
 let server: BuiltServer;
 let url: string;
 const sockets: Socket[] = [];
 
 async function start() {
     server = await buildServer({
-        databasePath: dbPath,
+        databaseUrl: dbUrl,
         authenticator: testAuth,
     });
     await server.app.listen({ port: 0, host: "127.0.0.1" });
@@ -44,7 +44,7 @@ async function restart() {
 
 beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), "kuldvillak-restart-"));
-    dbPath = join(dir, "test.db");
+    dbUrl = `pglite://${join(dir, "pg")}`;
     await start();
 });
 

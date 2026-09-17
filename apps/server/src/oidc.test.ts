@@ -4,11 +4,22 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    afterEach,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    vi,
+    afterAll,
+    beforeAll,
+} from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { io as connect } from "socket.io-client";
 import type { Board, Me } from "@kuldvillak/shared";
 import { buildServer, type BuiltServer } from "./index";
+import { openTestDatabase, resetDatabase } from "./test-db";
+import type { Database } from "./db";
 import { safeRedirect } from "./routes/auth";
 import { emailAllowList } from "./allowlist";
 
@@ -106,11 +117,20 @@ class StubProvider {
 let provider: StubProvider;
 let server: BuiltServer;
 
+let database: Database;
+
+beforeAll(async () => {
+    database = await openTestDatabase();
+});
+
+afterAll(() => database.close());
+
 beforeEach(async () => {
+    await resetDatabase(database);
     provider = new StubProvider();
     await provider.start();
     server = await buildServer({
-        databasePath: ":memory:",
+        database,
         oidc: {
             issuer: provider.issuer,
             clientId: "kuldvillak-test",
@@ -452,7 +472,7 @@ describe("removing somebody, end to end", () => {
         vi.stubEnv("AUTH_ALLOWED_EMAILS_FILE", listFile);
 
         const built = await buildServer({
-            databasePath: ":memory:",
+            database,
             oidc: {
                 issuer: provider.issuer,
                 clientId: "kuldvillak-test",
@@ -499,7 +519,7 @@ describe("removing somebody, end to end", () => {
 
 describe("refusing to start", () => {
     /** Each case builds its own server, so the shared one is not involved. */
-    const boot = () => buildServer({ databasePath: ":memory:" });
+    const boot = () => buildServer({ database });
 
     afterEach(() => vi.unstubAllEnvs());
 

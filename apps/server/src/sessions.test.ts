@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { createDb, type Db } from "./db";
+import { beforeEach, describe, expect, it, afterAll, beforeAll } from "vitest";
+import type { Database, Db } from "./db";
+import { openTestDatabase, resetDatabase } from "./test-db";
 import { sessions } from "./db/schema";
 import { sessionAuth } from "./auth";
 import { emailAllowList } from "./allowlist";
@@ -16,15 +17,17 @@ import {
 } from "./sessions";
 import { eq } from "drizzle-orm";
 
+let database: Database;
 let db: Db;
-let close: () => void;
 
-beforeEach(() => {
-    const made = createDb(":memory:");
-    db = made.db;
-    close = () => made.sqlite.close();
-    return () => close();
+beforeAll(async () => {
+    database = await openTestDatabase();
+    db = database.db;
 });
+
+afterAll(() => database.close());
+
+beforeEach(() => resetDatabase(database));
 
 const ALICE = "alice@example.com";
 
@@ -45,7 +48,7 @@ describe("sessions", () => {
 
     it("never stores the token itself", async () => {
         const token = await createSession(db, ALICE);
-        const rows = db.select().from(sessions).all();
+        const rows = await db.select().from(sessions);
 
         // A copy of the database must not hand anyone a working session, so
         // what is stored is a fingerprint the token cannot be recovered from.
@@ -61,14 +64,14 @@ describe("sessions", () => {
 
     it("rejects an expired session and drops the row", async () => {
         const token = await createSession(db, ALICE);
-        db.update(sessions)
+        await db
+            .update(sessions)
             .set({ expiresAt: Date.now() - 1 })
-            .where(eq(sessions.email, ALICE))
-            .run();
+            .where(eq(sessions.email, ALICE));
 
         expect(await findSession(db, token)).toBeNull();
         // Dropped on sight, so a clock change cannot resurrect it.
-        expect(db.select().from(sessions).all()).toHaveLength(0);
+        expect(await db.select().from(sessions)).toHaveLength(0);
     });
 
     it("forgets a session on sign-out", async () => {
@@ -91,13 +94,13 @@ describe("sessions", () => {
     it("sweeps away what nobody will come back for", async () => {
         const live = await createSession(db, ALICE);
         const dead = await createSession(db, "bob@example.com");
-        db.update(sessions)
+        await db
+            .update(sessions)
             .set({ expiresAt: Date.now() - 1 })
-            .where(eq(sessions.email, "bob@example.com"))
-            .run();
+            .where(eq(sessions.email, "bob@example.com"));
 
         await sweepExpired(db);
-        expect(db.select().from(sessions).all()).toHaveLength(1);
+        expect(await db.select().from(sessions)).toHaveLength(1);
         expect(await findSession(db, live)).toBe(ALICE);
         expect(await findSession(db, dead)).toBeNull();
     });

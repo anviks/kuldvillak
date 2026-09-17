@@ -1,61 +1,86 @@
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
+import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { Pool } from "pg";
 import { MIGRATIONS_DIR } from "../paths";
 import * as schema from "./schema";
 
-export type Db = ReturnType<typeof createDb>["db"];
+/**
+ * Whichever driver is in use. Queries are written against the schema, not the
+ * driver, so everything above this file is the same either way.
+ */
+export type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
 
-export function createDb(path: string) {
-    if (path !== ":memory:") {
-        const dir = dirname(path);
-        if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+export interface Database {
+    db: Db;
+    close: () => Promise<void>;
+}
+
+/** How long to keep trying before giving up on a database that is not there. */
+const CONNECT_TIMEOUT_MS = 30_000;
+const RETRY_DELAY_MS = 500;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Waits for Postgres to start accepting connections.
+ *
+ * A container orchestrator starts this app and its database together, and
+ * "started" is not "ready" -- Postgres runs recovery before it listens. Without
+ * this the app crashes on boot, gets restarted, and usually succeeds the second
+ * time, which looks like a flapping service rather than a race.
+ */
+async function waitForPostgres(pool: Pool): Promise<void> {
+    const deadline = Date.now() + CONNECT_TIMEOUT_MS;
+    for (;;) {
+        try {
+            const client = await pool.connect();
+            client.release();
+            return;
+        } catch (error) {
+            if (Date.now() >= deadline) throw error;
+            await sleep(RETRY_DELAY_MS);
+        }
+    }
+}
+
+/**
+ * `memory://` and `pglite://<dir>` run PGlite -- genuinely Postgres, compiled
+ * to WebAssembly and running in-process. Tests then get a real database each,
+ * behaving the way the deployed one does, without needing a container.
+ *
+ * `memory://` is gone when the process is; `pglite://<dir>` survives being
+ * reopened, which is what lets the migration tests check that migrations run
+ * once rather than on every boot.
+ */
+export async function createDb(url: string): Promise<Database> {
+    if (url.startsWith("memory:") || url.startsWith("pglite:")) {
+        // Imported here rather than at the top of the file, and this is not a
+        // style choice. PGlite is a test dependency; a static import puts it in
+        // the production bundle's dependency graph, where it is not installed
+        // -- and the artifact then fails to start with a missing module that
+        // has nothing to do with what it was asked to do.
+        const { PGlite } = await import("@electric-sql/pglite");
+        const { drizzle } = await import("drizzle-orm/pglite");
+        const { migrate } = await import("drizzle-orm/pglite/migrator");
+
+        const dir = url.startsWith("pglite:")
+            ? url.slice("pglite://".length)
+            : undefined;
+        const client = new PGlite(dir);
+        const db = drizzle(client, { schema });
+        await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+        return { db: db as unknown as Db, close: () => client.close() };
     }
 
-    const sqlite = new Database(path);
-    // WAL survives an unclean shutdown far better and allows concurrent reads.
-    if (path !== ":memory:") sqlite.pragma("journal_mode = WAL");
+    const pool = new Pool({ connectionString: url });
+    await waitForPostgres(pool);
 
-    const db = drizzle(sqlite, { schema });
-
-    /*
-     * Migrations run with foreign keys OFF, and this is not a detail.
-     *
-     * SQLite cannot alter a column in place, so drizzle changes one by building
-     * a new table, copying the rows, dropping the old one and renaming. With
-     * foreign keys enforced, that DROP performs an implicit DELETE FROM, which
-     * cascades -- and every category, clue and final belonging to a board is
-     * deleted along with the table being replaced.
-     *
-     * The generated SQL does carry `PRAGMA foreign_keys=OFF`, but the migrator
-     * runs inside a transaction, and that pragma is a no-op inside one. So it
-     * has to be set here, where there is no transaction to ignore it.
-     *
-     * This is not hypothetical: it emptied 45 categories and 230 clues out of a
-     * real database, and the only reason it was survivable is that the data was
-     * disposable at the time.
-     */
-    sqlite.pragma("foreign_keys = OFF");
+    const db = drizzlePg(pool, { schema });
     // Every database, new or existing, reaches the current shape the same way:
     // by running the migrations it has not run yet. Nothing here inspects the
     // schema and guesses.
-    migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+    await migratePg(db, { migrationsFolder: MIGRATIONS_DIR });
 
-    // Anything a migration broke while enforcement was off surfaces now, rather
-    // than as a puzzling absence weeks later.
-    const violations = sqlite.pragma("foreign_key_check") as unknown[];
-    if (violations.length > 0) {
-        throw new Error(
-            `Refusing to start: migrations left ${violations.length} dangling row(s). ` +
-                JSON.stringify(violations.slice(0, 5)),
-        );
-    }
-
-    // On for the life of the connection: the cascade deletes that keep
-    // categories and clues tidy depend on it.
-    sqlite.pragma("foreign_keys = ON");
-
-    return { db, sqlite };
+    return { db: db as unknown as Db, close: () => pool.end() };
 }

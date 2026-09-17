@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
  * the bundle, so a deployment is one directory that can be copied somewhere
  * with no workspace around it. The build replaces the flag below with a
  * literal, so neither layout has to be guessed at runtime.
+ *
+ * The database is no longer among them: it is a server reached over a URL.
  */
 const BUNDLED = process.env.KULDVILLAK_BUNDLED === "1";
 
@@ -21,4 +23,9 @@ export const MIGRATIONS_DIR = join(root, "drizzle");
 export const WEB_DIST = BUNDLED
     ? join(root, "public")
     : join(root, "../web/dist");
-export const DEFAULT_DB_PATH = join(root, "data/kuldvillak.db");
+/**
+ * Where to look when DATABASE_URL is not set. Only development reaches this:
+ * production refuses to guess, and the container always has one.
+ */
+export const DEFAULT_DATABASE_URL =
+    "postgres://kuldvillak:kuldvillak@localhost:5432/kuldvillak";

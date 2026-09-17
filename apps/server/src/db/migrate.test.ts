@@ -1,47 +1,59 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import Database from "better-sqlite3";
-import { is } from "drizzle-orm";
-import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
+import { is, sql } from "drizzle-orm";
+import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createDb } from "./index";
+import { createDb, type Db } from "./index";
+import { boards, categories, clues } from "./schema";
 import * as schema from "./schema";
 
+/** On disk, so the same database can be closed and opened again. */
 let dir: string;
-let path: string;
+let url: string;
 
 beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "kuldvillak-migrate-"));
-    path = join(dir, "test.db");
+    url = `pglite://${join(dir, "pg")}`;
 });
 
-afterEach(() => {
-    rmSync(dir, { recursive: true, force: true });
-});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function raw<T = unknown>(sql: string, ...params: unknown[]): T[] {
-    const sqlite = new Database(path, { readonly: true });
-    const rows = sqlite.prepare(sql).all(...params) as T[];
-    sqlite.close();
-    return rows;
+async function withDb<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+    const { db, close } = await createDb(url);
+    try {
+        return await fn(db);
+    } finally {
+        await close();
+    }
 }
 
-const tables = () =>
-    raw<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
-    ).map((r) => r.name);
+const rows = async <T>(db: Db, query: ReturnType<typeof sql>): Promise<T[]> =>
+    ((await db.execute(query)) as unknown as { rows: T[] }).rows;
 
-const columns = (table: string) =>
-    raw<{ name: string }>(`PRAGMA table_info(${table})`).map((r) => r.name);
+const tables = (db: Db) =>
+    rows<{ table_name: string }>(
+        db,
+        sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'`,
+    ).then((r) => r.map((x) => x.table_name));
 
-const indexNames = () =>
-    raw<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type='index'",
-    ).map((r) => r.name);
+const columns = (db: Db, table: string) =>
+    rows<{ column_name: string }>(
+        db,
+        sql`SELECT column_name FROM information_schema.columns WHERE table_name = ${table}`,
+    ).then((r) => r.map((x) => x.column_name));
 
-const migrationCount = () =>
-    raw<{ c: number }>("SELECT count(*) c FROM __drizzle_migrations")[0]!.c;
+const indexes = (db: Db) =>
+    rows<{ indexname: string }>(
+        db,
+        sql`SELECT indexname FROM pg_indexes WHERE schemaname = 'public'`,
+    ).then((r) => r.map((x) => x.indexname));
+
+const applied = (db: Db) =>
+    rows<{ c: number }>(
+        db,
+        sql`SELECT count(*)::int AS c FROM drizzle.__drizzle_migrations`,
+    ).then((r) => Number(r[0]!.c));
 
 /** Read from the journal so adding a migration does not break these tests. */
 const expectedMigrations = () =>
@@ -55,30 +67,56 @@ const expectedMigrations = () =>
     ).entries.length;
 
 /** Every table schema.ts declares, whatever it happens to be called. */
-const declaredTables = (): SQLiteTable[] =>
-    (Object.values(schema) as unknown[]).filter((v): v is SQLiteTable =>
-        is(v, SQLiteTable),
+const declaredTables = (): PgTable[] =>
+    (Object.values(schema) as unknown[]).filter((v): v is PgTable =>
+        is(v, PgTable),
     );
 
 describe("migrating a database", () => {
-    it("builds a fresh one entirely from the migrations", () => {
-        createDb(path).sqlite.close();
-        expect(tables()).toContain("boards");
-        expect(tables()).toContain("rooms");
-        expect(migrationCount()).toBe(expectedMigrations());
+    it("builds a fresh one entirely from the migrations", async () => {
+        await withDb(async (db) => {
+            const present = await tables(db);
+            expect(present).toContain("boards");
+            expect(present).toContain("rooms");
+            expect(await applied(db)).toBe(expectedMigrations());
+        });
     });
 
-    it("does not re-run on subsequent opens", () => {
-        createDb(path).sqlite.close();
-        createDb(path).sqlite.close();
-        createDb(path).sqlite.close();
-        expect(migrationCount()).toBe(expectedMigrations());
+    it("does not re-run on subsequent opens", async () => {
+        await withDb(async () => {});
+        await withDb(async () => {});
+        await withDb(async (db) => {
+            expect(await applied(db)).toBe(expectedMigrations());
+        });
     });
 
-    it("enforces the foreign keys the cascades depend on", () => {
-        const { sqlite } = createDb(path);
-        expect(sqlite.pragma("foreign_keys", { simple: true })).toBe(1);
-        sqlite.close();
+    it("cascades a deleted board to everything hanging off it", async () => {
+        await withDb(async (db) => {
+            await db.insert(boards).values({
+                id: "b",
+                title: "t",
+                ownerId: null,
+                timed: true,
+                buzzSeconds: 5,
+                answerSeconds: 5,
+                finalSeconds: 30,
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+            });
+            await db
+                .insert(categories)
+                .values({ id: "c", boardId: "b", title: "x", position: 0 });
+            await db
+                .insert(clues)
+                .values({ id: "q", categoryId: "c", position: 0, value: 100 });
+
+            await db.delete(boards);
+
+            // Foreign keys are always enforced here, so this is the behaviour
+            // the cascades were written for rather than a pragma being set.
+            expect(await db.select().from(categories)).toHaveLength(0);
+            expect(await db.select().from(clues)).toHaveLength(0);
+        });
     });
 });
 
@@ -89,31 +127,34 @@ describe("migrating a database", () => {
  * and no database built from the schema alone ever had it.
  */
 describe("schema.ts and the migrations agree", () => {
-    it("creates every declared table with every declared column", () => {
-        createDb(path).sqlite.close();
-        const present = tables();
-
-        for (const table of declaredTables()) {
-            const declared = getTableConfig(table);
-            expect(present, `table ${declared.name}`).toContain(declared.name);
-
-            const actual = columns(declared.name);
-            for (const column of declared.columns) {
-                expect(actual, `${declared.name}.${column.name}`).toContain(
-                    column.name,
+    it("creates every declared table with every declared column", async () => {
+        await withDb(async (db) => {
+            const present = await tables(db);
+            for (const table of declaredTables()) {
+                const declared = getTableConfig(table);
+                expect(present, `table ${declared.name}`).toContain(
+                    declared.name,
                 );
+                const actual = await columns(db, declared.name);
+                for (const column of declared.columns) {
+                    expect(actual, `${declared.name}.${column.name}`).toContain(
+                        column.name,
+                    );
+                }
             }
-        }
+        });
     });
 
-    it("creates every declared index", () => {
-        createDb(path).sqlite.close();
-        const actual = indexNames();
-
-        for (const table of declaredTables()) {
-            for (const index of getTableConfig(table).indexes) {
-                expect(actual, index.config.name).toContain(index.config.name);
+    it("creates every declared index", async () => {
+        await withDb(async (db) => {
+            const actual = await indexes(db);
+            for (const table of declaredTables()) {
+                for (const index of getTableConfig(table).indexes) {
+                    expect(actual, index.config.name).toContain(
+                        index.config.name,
+                    );
+                }
             }
-        }
+        });
     });
 });
