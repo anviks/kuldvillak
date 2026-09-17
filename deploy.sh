@@ -25,7 +25,6 @@ rsync -a --delete \
     --exclude node_modules \
     --exclude dist \
     --exclude .env \
-    --exclude 'apps/server/data' \
     "$here/" "$KULDVILLAK_HOST:$REMOTE_PATH/"
 
 echo "→ building and restarting"

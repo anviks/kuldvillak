@@ -10,15 +10,19 @@ services:
         # Deployment-specific values and the client secret; see .env.example.
         env_file: [.env]
         volumes:
-            # The database, its -wal and -shm sidecars, and nothing else.
-            - /var/lib/kuldvillak:/data
             # The directory, deliberately, not the file inside it. Bind-mounting
             # a single file binds an inode, and editors save by writing a new
             # file and renaming over the old one -- so the container would go on
             # reading the original for as long as it ran, and the allowlist
             # would appear to ignore every edit.
             - /etc/kuldvillak:/etc/kuldvillak:ro
-        networks: [proxy]
+        networks: [proxy, kuldvillak]
+        depends_on:
+            postgres:
+                # Started is not ready: Postgres runs recovery before it
+                # listens. The app retries anyway, so this only saves it the
+                # retries -- belt and braces, cheaply.
+                condition: service_healthy
 
         # The container equivalent of what the systemd unit was asserting.
         # If it ever refuses to start, read_only is the first line to suspect.
@@ -27,6 +31,32 @@ services:
         cap_drop: [ALL]
         security_opt: ["no-new-privileges:true"]
 
+    postgres:
+        image: postgres:18-alpine
+        container_name: kuldvillak-db
+        restart: unless-stopped
+        environment:
+            POSTGRES_USER: kuldvillak
+            POSTGRES_DB: kuldvillak
+            # Read from .env; the app's DATABASE_URL has to carry the same one.
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+        volumes:
+            - kuldvillak-db:/var/lib/postgresql/data
+        # Only the app talks to it, and only over the private network. Nothing
+        # is published: there is no port on the host to find.
+        networks: [kuldvillak]
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U kuldvillak -d kuldvillak"]
+            interval: 5s
+            timeout: 5s
+            retries: 10
+
+volumes:
+    kuldvillak-db:
+
 networks:
+    # Shared with Caddy, which reaches the app by name.
     proxy:
         external: true
+    # Just the app and its database; the proxy has no business here.
+    kuldvillak:
