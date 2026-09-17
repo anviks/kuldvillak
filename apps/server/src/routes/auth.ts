@@ -52,7 +52,7 @@ export function registerAuthRoutes(
                     .send({ error: "Sisselogimine pole seadistatud" });
             }
 
-            const flow = createAuthFlow(
+            const flow = await createAuthFlow(
                 db,
                 safeRedirect(request.query.redirect),
             );
@@ -95,7 +95,7 @@ export function registerAuthRoutes(
 
             // Consuming destroys the row, so this callback cannot be replayed
             // even if the URL is captured from a browser's history.
-            const flow = consumeAuthFlow(db, state);
+            const flow = await consumeAuthFlow(db, state);
             if (!flow) return bounce("failed");
 
             let email: string;
@@ -120,7 +120,7 @@ export function registerAuthRoutes(
                 return bounce("notallowed");
             }
 
-            const token = createSession(db, email);
+            const token = await createSession(db, email);
             reply.header("set-cookie", [
                 serializeCookie(SESSION_COOKIE, token, {
                     ...cookieOpts,
@@ -134,7 +134,7 @@ export function registerAuthRoutes(
 
     app.post("/api/auth/logout", async (request, reply) => {
         const token = parseCookies(request.headers)[SESSION_COOKIE];
-        if (token) deleteSession(db, token);
+        if (token) await deleteSession(db, token);
         reply.header("set-cookie", clearCookie(SESSION_COOKIE, cookieOpts));
         return reply.code(204).send();
     });

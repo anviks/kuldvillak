@@ -44,7 +44,7 @@ export function registerBoardRoutes(
         const identity = await requireUser(request, reply);
         if (!identity) return null;
 
-        const owner = repo.getBoardOwner(db, boardId);
+        const owner = await repo.getBoardOwner(db, boardId);
         if (!owner || owner.ownerId !== identity.email) {
             reply.code(404).send({ error: "Tabelit ei leitud" });
             return null;
@@ -54,8 +54,8 @@ export function registerBoardRoutes(
 
     /** Every mutation answers with the whole board, mirroring how game state
      * is broadcast: one shape to render, no client-side patching. */
-    function sendBoard(reply: FastifyReply, boardId: string) {
-        const board = repo.getBoard(db, boardId);
+    async function sendBoard(reply: FastifyReply, boardId: string) {
+        const board = await repo.getBoard(db, boardId);
         if (!board) return reply.code(404).send({ error: "Tabelit ei leitud" });
         return reply.send(board);
     }
@@ -75,7 +75,7 @@ export function registerBoardRoutes(
         const identity = await requireUser(request, reply);
         if (!identity) return;
 
-        const summary = repo.getBoardSummary(db, DEMO_BOARD_ID);
+        const summary = await repo.getBoardSummary(db, DEMO_BOARD_ID);
         if (!summary) {
             return reply.code(404).send({ error: "Näidistabelit ei leitud" });
         }
@@ -85,7 +85,7 @@ export function registerBoardRoutes(
     app.get("/api/boards", async (request, reply) => {
         const identity = await requireUser(request, reply);
         if (!identity) return;
-        return reply.send(repo.listBoardsByOwner(db, identity.email));
+        return reply.send(await repo.listBoardsByOwner(db, identity.email));
     });
 
     app.post("/api/boards", async (request, reply) => {
@@ -96,7 +96,7 @@ export function registerBoardRoutes(
         if (!parsed.success) {
             return reply.code(400).send({ error: "Vigane pealkiri" });
         }
-        const board = repo.createBoard(db, {
+        const board = await repo.createBoard(db, {
             ownerId: identity.email,
             title: parsed.data.title,
         });
@@ -109,7 +109,7 @@ export function registerBoardRoutes(
             const identity = await requireUser(request, reply);
             if (!identity) return;
 
-            const owner = repo.getBoardOwner(db, request.params.boardId);
+            const owner = await repo.getBoardOwner(db, request.params.boardId);
             // Readable by its owner, or by anyone if it is *the* sample.
             // Deliberately not "any ownerless board": a board orphaned by a
             // bad migration must not silently become world-readable.
@@ -120,7 +120,7 @@ export function registerBoardRoutes(
             if (!visible) {
                 return reply.code(404).send({ error: "Tabelit ei leitud" });
             }
-            return sendBoard(reply, request.params.boardId);
+            return await sendBoard(reply, request.params.boardId);
         },
     );
 
@@ -134,7 +134,7 @@ export function registerBoardRoutes(
             );
             if (!boardId) return;
 
-            repo.deleteBoard(db, boardId);
+            await repo.deleteBoard(db, boardId);
             return reply.code(204).send();
         },
     );
@@ -153,8 +153,8 @@ export function registerBoardRoutes(
             if (!parsed.success) {
                 return reply.code(400).send({ error: "Vigane pealkiri" });
             }
-            repo.updateBoardTitle(db, boardId, parsed.data.title);
-            return sendBoard(reply, boardId);
+            await repo.updateBoardTitle(db, boardId, parsed.data.title);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -172,8 +172,8 @@ export function registerBoardRoutes(
             if (!Number.isInteger(round) || round < 0) {
                 return reply.code(400).send({ error: "Vigane voor" });
             }
-            repo.addCategory(db, boardId, round);
-            return sendBoard(reply, boardId);
+            await repo.addCategory(db, boardId, round);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -191,7 +191,7 @@ export function registerBoardRoutes(
             if (!parsed.success) {
                 return reply.code(400).send({ error: "Vigane pealkiri" });
             }
-            const ok = repo.updateCategoryTitle(
+            const ok = await repo.updateCategoryTitle(
                 db,
                 boardId,
                 request.params.categoryId,
@@ -200,7 +200,7 @@ export function registerBoardRoutes(
             if (!ok) {
                 return reply.code(404).send({ error: "Kategooriat ei leitud" });
             }
-            return sendBoard(reply, boardId);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -214,7 +214,7 @@ export function registerBoardRoutes(
             );
             if (!boardId) return;
 
-            const ok = repo.deleteCategory(
+            const ok = await repo.deleteCategory(
                 db,
                 boardId,
                 request.params.categoryId,
@@ -222,7 +222,7 @@ export function registerBoardRoutes(
             if (!ok) {
                 return reply.code(404).send({ error: "Kategooriat ei leitud" });
             }
-            return sendBoard(reply, boardId);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -240,8 +240,8 @@ export function registerBoardRoutes(
             if (!Number.isInteger(round) || round < 0) {
                 return reply.code(400).send({ error: "Vigane voor" });
             }
-            repo.addRow(db, boardId, round);
-            return sendBoard(reply, boardId);
+            await repo.addRow(db, boardId, round);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -265,10 +265,10 @@ export function registerBoardRoutes(
             if (!Number.isInteger(position) || position < 0) {
                 return reply.code(400).send({ error: "Vigane rida" });
             }
-            if (!repo.deleteRow(db, boardId, round, position)) {
+            if (!(await repo.deleteRow(db, boardId, round, position))) {
                 return reply.code(404).send({ error: "Rida ei leitud" });
             }
-            return sendBoard(reply, boardId);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -282,10 +282,10 @@ export function registerBoardRoutes(
             );
             if (!boardId) return;
 
-            if (repo.addRound(db, boardId) === null) {
+            if ((await repo.addRound(db, boardId)) === null) {
                 return reply.code(400).send({ error: "Rohkem voore ei saa" });
             }
-            return sendBoard(reply, boardId);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -301,12 +301,12 @@ export function registerBoardRoutes(
 
             // Only the last round goes, so rounds stay contiguous and the
             // first one is never removable.
-            if (!repo.removeLastRound(db, boardId)) {
+            if (!(await repo.removeLastRound(db, boardId))) {
                 return reply
                     .code(400)
                     .send({ error: "Voort ei saa eemaldada" });
             }
-            return sendBoard(reply, boardId);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -324,8 +324,8 @@ export function registerBoardRoutes(
             if (!parsed.success) {
                 return reply.code(400).send({ error: "Vigane finaal" });
             }
-            repo.setFinal(db, boardId, parsed.data);
-            return sendBoard(reply, boardId);
+            await repo.setFinal(db, boardId, parsed.data);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -339,8 +339,8 @@ export function registerBoardRoutes(
             );
             if (!boardId) return;
 
-            repo.clearFinal(db, boardId);
-            return sendBoard(reply, boardId);
+            await repo.clearFinal(db, boardId);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -358,8 +358,8 @@ export function registerBoardRoutes(
             if (!parsed.success) {
                 return reply.code(400).send({ error: "Vigane ajapiirang" });
             }
-            repo.setTimers(db, boardId, parsed.data.timers);
-            return sendBoard(reply, boardId);
+            await repo.setTimers(db, boardId, parsed.data.timers);
+            return await sendBoard(reply, boardId);
         },
     );
 
@@ -377,7 +377,7 @@ export function registerBoardRoutes(
             if (!parsed.success) {
                 return reply.code(400).send({ error: "Vigane küsimus" });
             }
-            const ok = repo.updateClue(
+            const ok = await repo.updateClue(
                 db,
                 boardId,
                 request.params.clueId,
@@ -386,7 +386,7 @@ export function registerBoardRoutes(
             if (!ok) {
                 return reply.code(404).send({ error: "Küsimust ei leitud" });
             }
-            return sendBoard(reply, boardId);
+            return await sendBoard(reply, boardId);
         },
     );
 }

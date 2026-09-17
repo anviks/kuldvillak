@@ -36,14 +36,14 @@ export function sessionAuth(db: Db, allowList: AllowList): Authenticator {
         const token = parseCookies(headers)[SESSION_COOKIE];
         if (!token) return null;
 
-        const email = findSession(db, token);
+        const email = await findSession(db, token);
         if (!email) return null;
 
         if (!allowList.allows(email)) {
             // Every session they hold, not just the one that made this
             // request: being removed should not leave a second browser
             // working until somebody happens to use it.
-            deleteSessionsFor(db, email);
+            await deleteSessionsFor(db, email);
             return null;
         }
         return { email };

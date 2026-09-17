@@ -22,10 +22,10 @@ function randomId(bytes = 12): string {
     return randomBytes(bytes).toString("base64url");
 }
 
-export function createBoard(
+export async function createBoard(
     db: Db,
     opts: { ownerId: string; title?: string; id?: string },
-): Board {
+): Promise<Board> {
     const id = opts.id ?? randomId();
     const now = Date.now();
 
@@ -70,13 +70,13 @@ export function createBoard(
         }
     });
 
-    const board = getBoard(db, id);
+    const board = await getBoard(db, id);
     if (!board) throw new Error("board vanished immediately after creation");
     return board;
 }
 
 /** Assembles the nested Board shape with two queries rather than N+1. */
-export function getBoard(db: Db, boardId: string): Board | null {
+export async function getBoard(db: Db, boardId: string): Promise<Board | null> {
     const row = db.select().from(boards).where(eq(boards.id, boardId)).get();
     if (!row) return null;
 
@@ -149,10 +149,10 @@ export function getBoard(db: Db, boardId: string): Board | null {
  * owns" ({ ownerId: null }) -- the latter is the seeded public sample, which
  * anyone signed in may host but nobody may edit.
  */
-export function getBoardOwner(
+export async function getBoardOwner(
     db: Db,
     boardId: string,
-): { ownerId: string | null } | null {
+): Promise<{ ownerId: string | null } | null> {
     const row = db
         .select({ ownerId: boards.ownerId })
         .from(boards)
@@ -161,7 +161,10 @@ export function getBoardOwner(
     return row ? { ownerId: row.ownerId } : null;
 }
 
-export function listBoardsByOwner(db: Db, ownerId: string): BoardSummary[] {
+export async function listBoardsByOwner(
+    db: Db,
+    ownerId: string,
+): Promise<BoardSummary[]> {
     const rows = db
         .select()
         .from(boards)
@@ -193,7 +196,11 @@ export function listBoardsByOwner(db: Db, ownerId: string): BoardSummary[] {
 }
 
 /** Writing a final clue is what gives a board its final round. */
-export function setFinal(db: Db, boardId: string, final: FinalClue): void {
+export async function setFinal(
+    db: Db,
+    boardId: string,
+    final: FinalClue,
+): Promise<void> {
     db.insert(finals)
         .values({ boardId, ...final })
         .onConflictDoUpdate({ target: finals.boardId, set: final })
@@ -202,11 +209,11 @@ export function setFinal(db: Db, boardId: string, final: FinalClue): void {
 }
 
 /** Null switches the board to untimed; anything else replaces the durations. */
-export function setTimers(
+export async function setTimers(
     db: Db,
     boardId: string,
     timers: TimerSettings | null,
-): void {
+): Promise<void> {
     db.update(boards)
         .set({
             timed: timers !== null,
@@ -219,13 +226,13 @@ export function setTimers(
         .run();
 }
 
-export function clearFinal(db: Db, boardId: string): void {
+export async function clearFinal(db: Db, boardId: string): Promise<void> {
     db.delete(finals).where(eq(finals.boardId, boardId)).run();
     touch(db, boardId);
 }
 
 /** Categories and clues go with it, via ON DELETE CASCADE. */
-export function deleteBoard(db: Db, boardId: string): boolean {
+export async function deleteBoard(db: Db, boardId: string): Promise<boolean> {
     return db.delete(boards).where(eq(boards.id, boardId)).run().changes > 0;
 }
 
@@ -236,7 +243,11 @@ function touch(db: Db, boardId: string): void {
         .run();
 }
 
-export function updateBoardTitle(db: Db, boardId: string, title: string): void {
+export async function updateBoardTitle(
+    db: Db,
+    boardId: string,
+    title: string,
+): Promise<void> {
     db.update(boards)
         .set({ title, updatedAt: Date.now() })
         .where(eq(boards.id, boardId))
@@ -269,7 +280,11 @@ function rowPositions(db: Db, boardId: string, round: number): number[] {
     return [...new Set(positions)].sort((a, b) => a - b);
 }
 
-export function addCategory(db: Db, boardId: string, round: number): void {
+export async function addCategory(
+    db: Db,
+    boardId: string,
+    round: number,
+): Promise<void> {
     db.transaction((tx) => {
         const existing = tx
             .select({ position: categories.position })
@@ -315,12 +330,12 @@ export function addCategory(db: Db, boardId: string, round: number): void {
     touch(db, boardId);
 }
 
-export function updateCategoryTitle(
+export async function updateCategoryTitle(
     db: Db,
     boardId: string,
     categoryId: string,
     title: string,
-): boolean {
+): Promise<boolean> {
     const result = db
         .update(categories)
         .set({ title })
@@ -333,11 +348,11 @@ export function updateCategoryTitle(
     return true;
 }
 
-export function deleteCategory(
+export async function deleteCategory(
     db: Db,
     boardId: string,
     categoryId: string,
-): boolean {
+): Promise<boolean> {
     let deleted = false;
     db.transaction((tx) => {
         const target = tx
@@ -387,7 +402,11 @@ export function deleteCategory(
     return deleted;
 }
 
-export function addRow(db: Db, boardId: string, round: number): void {
+export async function addRow(
+    db: Db,
+    boardId: string,
+    round: number,
+): Promise<void> {
     db.transaction((tx) => {
         const categoryIds = categoryIdsIn(db, boardId, round);
         if (!categoryIds.length) return;
@@ -409,12 +428,12 @@ export function addRow(db: Db, boardId: string, round: number): void {
     touch(db, boardId);
 }
 
-export function deleteRow(
+export async function deleteRow(
     db: Db,
     boardId: string,
     round: number,
     position: number,
-): boolean {
+): Promise<boolean> {
     let deleted = false;
     db.transaction((tx) => {
         const categoryIds = categoryIdsIn(db, boardId, round);
@@ -462,8 +481,11 @@ export function deleteRow(
  * Adds the next round, mirroring the first round's shape. Values double,
  * which is the comeback the format is built around.
  */
-export function addRound(db: Db, boardId: string): number | null {
-    const board = getBoard(db, boardId);
+export async function addRound(
+    db: Db,
+    boardId: string,
+): Promise<number | null> {
+    const board = await getBoard(db, boardId);
     if (!board) return null;
 
     const round = roundCount(board);
@@ -502,8 +524,11 @@ export function addRound(db: Db, boardId: string): number | null {
 }
 
 /** Only the last round can go, so the remaining rounds stay contiguous. */
-export function removeLastRound(db: Db, boardId: string): boolean {
-    const board = getBoard(db, boardId);
+export async function removeLastRound(
+    db: Db,
+    boardId: string,
+): Promise<boolean> {
+    const board = await getBoard(db, boardId);
     if (!board) return false;
 
     const last = roundCount(board) - 1;
@@ -516,12 +541,12 @@ export function removeLastRound(db: Db, boardId: string): boolean {
     return true;
 }
 
-export function updateClue(
+export async function updateClue(
     db: Db,
     boardId: string,
     clueId: string,
     patch: { question?: string; answer?: string; value?: number },
-): boolean {
+): Promise<boolean> {
     // The clue must belong to this board, or the edit token for one board
     // would let you edit any clue anywhere.
     const owner = db
@@ -537,7 +562,10 @@ export function updateClue(
     return true;
 }
 
-export function getBoardSummary(db: Db, boardId: string): BoardSummary | null {
+export async function getBoardSummary(
+    db: Db,
+    boardId: string,
+): Promise<BoardSummary | null> {
     const row = db.select().from(boards).where(eq(boards.id, boardId)).get();
     if (!row) return null;
 
@@ -567,7 +595,7 @@ export function getBoardSummary(db: Db, boardId: string): BoardSummary | null {
  * It stays ownerless, which is what makes it hostable by anyone signed in and
  * editable by nobody -- including by whoever deploys it.
  */
-export function reseedSampleBoard(db: Db): string {
+export async function reseedSampleBoard(db: Db): Promise<string> {
     const now = Date.now();
 
     db.transaction((tx) => {

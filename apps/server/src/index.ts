@@ -18,8 +18,9 @@ import { sweepExpired } from "./sessions";
 import { getBoard, getBoardOwner, reseedSampleBoard } from "./boards-repo";
 import { registerBoardRoutes } from "./routes/boards";
 import { registerHandlers, type SocketData } from "./handlers";
-import { deleteRoom, loadRooms, saveRoom } from "./rooms-store";
+import { deleteRoom, loadRooms, saveSnapshot } from "./rooms-store";
 import { RoomRegistry } from "./rooms";
+import { createWriteQueue } from "./write-queue";
 
 /** The identity provider from the environment, or null if none is configured. */
 function resolveOidc(): OidcConfig | null {
@@ -126,15 +127,18 @@ export async function buildServer(
 ): Promise<BuiltServer> {
     const app = Fastify({ logger: opts.logger ?? false });
     const registry = new RoomRegistry();
+    const writes = createWriteQueue((error, code) =>
+        app.log.error({ err: error, code }, "failed to save room"),
+    );
     const { db, sqlite } = createDb(
         opts.databasePath ?? process.env.DATABASE_PATH ?? DEFAULT_DB_PATH,
     );
-    const demoBoardId = reseedSampleBoard(db);
+    const demoBoardId = await reseedSampleBoard(db);
 
     const resolved = resolveAuth(db, opts);
     const auth = opts.authenticator ?? resolved.auth;
     // Left over from a previous run, and nobody is coming back for them.
-    sweepExpired(db);
+    await sweepExpired(db);
 
     app.get("/health", async () => ({ ok: true, rooms: registry.size }));
     registerAuthRoutes(app, db, {
@@ -178,7 +182,7 @@ export async function buildServer(
 
     // Games outlive the process that was running them: a deploy or a reboot
     // mid-game would otherwise cost everyone their scores and their room code.
-    for (const room of loadRooms(db)) registry.adopt(room);
+    for (const room of await loadRooms(db)) registry.adopt(room);
     registry.onEvict = (code) => deleteRoom(db, code);
 
     // Identity is resolved once per connection rather than per event. Players
@@ -193,8 +197,8 @@ export async function buildServer(
     registerHandlers(
         io,
         registry,
-        (boardId, email) => {
-            const owner = getBoardOwner(db, boardId);
+        async (boardId, email) => {
+            const owner = await getBoardOwner(db, boardId);
             if (!owner) return null;
             // Your own board, or the sample specifically -- an orphaned board is
             // not up for grabs.
@@ -203,7 +207,11 @@ export async function buildServer(
             if (!allowed) return null;
             return getBoard(db, boardId);
         },
-        (room) => saveRoom(db, room),
+        // Failures are reported by the queue rather than raised here: the room
+        // in memory is the game, and a snapshot that did not land costs a
+        // restart its place, not the players theirs.
+        (code, snapshot) => saveSnapshot(db, code, snapshot),
+        writes,
     );
     registry.startSweeper();
 
@@ -213,6 +221,11 @@ export async function buildServer(
         registry,
         demoBoardId,
         close: async () => {
+            // Writes are queued rather than awaited by the handlers, so a
+            // shutdown that does not drain them loses whatever was still in
+            // flight -- which on a deploy is the most recent thing that
+            // happened in every live game.
+            await writes.drain();
             registry.stopSweeper();
             registry.clear();
             await io.close();

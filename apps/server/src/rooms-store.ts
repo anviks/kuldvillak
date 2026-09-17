@@ -9,7 +9,7 @@ import type { Room } from "./rooms";
  * live process -- socket ids, grace timers, attached screens -- because none of
  * it is meaningful once that process is gone.
  */
-interface PersistedRoom {
+export interface PersistedRoom {
     code: string;
     hostToken: string;
     board: Board;
@@ -29,7 +29,15 @@ interface PersistedRoom {
     lastActivity: number;
 }
 
-function serialize(room: Room): PersistedRoom {
+/**
+ * The state of a room at this instant, as a plain object.
+ *
+ * Taken synchronously and separately from writing it, because the write is now
+ * asynchronous: a snapshot read at write time would describe whatever the room
+ * had become by the time its turn came round, not the change that asked to be
+ * saved.
+ */
+export function snapshotRoom(room: Room): PersistedRoom {
     return {
         code: room.code,
         hostToken: room.hostToken,
@@ -101,10 +109,14 @@ function deserialize(saved: PersistedRoom): Room {
     };
 }
 
-export function saveRoom(db: Db, room: Room): void {
-    const state = JSON.stringify(serialize(room));
+export async function saveSnapshot(
+    db: Db,
+    code: string,
+    snapshot: PersistedRoom,
+): Promise<void> {
+    const state = JSON.stringify(snapshot);
     db.insert(roomsTable)
-        .values({ code: room.code, state, updatedAt: Date.now() })
+        .values({ code, state, updatedAt: Date.now() })
         .onConflictDoUpdate({
             target: roomsTable.code,
             set: { state, updatedAt: Date.now() },
@@ -112,7 +124,7 @@ export function saveRoom(db: Db, room: Room): void {
         .run();
 }
 
-export function deleteRoom(db: Db, code: string): void {
+export async function deleteRoom(db: Db, code: string): Promise<void> {
     db.delete(roomsTable).where(eq(roomsTable.code, code)).run();
 }
 
@@ -121,13 +133,13 @@ export function deleteRoom(db: Db, code: string): void {
  * than crashing the server: one corrupt game must not stop every other one
  * from coming back.
  */
-export function loadRooms(db: Db): Room[] {
+export async function loadRooms(db: Db): Promise<Room[]> {
     const restored: Room[] = [];
     for (const row of db.select().from(roomsTable).all()) {
         try {
             restored.push(deserialize(JSON.parse(row.state) as PersistedRoom));
         } catch {
-            deleteRoom(db, row.code);
+            await deleteRoom(db, row.code);
         }
     }
     return restored;

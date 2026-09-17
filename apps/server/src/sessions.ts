@@ -28,7 +28,7 @@ function fingerprint(token: string): string {
 }
 
 /** Returns the token to hand the browser; only its fingerprint is stored. */
-export function createSession(db: Db, email: string): string {
+export async function createSession(db: Db, email: string): Promise<string> {
     const token = randomToken();
     const now = Date.now();
     db.insert(sessions)
@@ -43,7 +43,10 @@ export function createSession(db: Db, email: string): string {
 }
 
 /** The email behind a token, or null if it is unknown or expired. */
-export function findSession(db: Db, token: string): string | null {
+export async function findSession(
+    db: Db,
+    token: string,
+): Promise<string | null> {
     const row = db
         .select()
         .from(sessions)
@@ -60,14 +63,14 @@ export function findSession(db: Db, token: string): string | null {
     return row.email;
 }
 
-export function deleteSession(db: Db, token: string): void {
+export async function deleteSession(db: Db, token: string): Promise<void> {
     db.delete(sessions)
         .where(eq(sessions.id, fingerprint(token)))
         .run();
 }
 
 /** Signs out everywhere. */
-export function deleteSessionsFor(db: Db, email: string): void {
+export async function deleteSessionsFor(db: Db, email: string): Promise<void> {
     db.delete(sessions).where(eq(sessions.email, email)).run();
 }
 
@@ -78,7 +81,10 @@ export interface AuthFlow {
     redirectTo: string;
 }
 
-export function createAuthFlow(db: Db, redirectTo: string): AuthFlow {
+export async function createAuthFlow(
+    db: Db,
+    redirectTo: string,
+): Promise<AuthFlow> {
     const flow: AuthFlow = {
         state: randomToken(),
         nonce: randomToken(),
@@ -95,7 +101,10 @@ export function createAuthFlow(db: Db, redirectTo: string): AuthFlow {
  * Reads a flow and destroys it in the same breath, so a callback URL is good
  * exactly once. Returns null if it is unknown, already used, or stale.
  */
-export function consumeAuthFlow(db: Db, state: string): AuthFlow | null {
+export async function consumeAuthFlow(
+    db: Db,
+    state: string,
+): Promise<AuthFlow | null> {
     const row = db
         .select()
         .from(authFlows)
@@ -113,7 +122,7 @@ export function consumeAuthFlow(db: Db, state: string): AuthFlow | null {
 }
 
 /** Housekeeping for rows nobody will ever come back for. */
-export function sweepExpired(db: Db): void {
+export async function sweepExpired(db: Db): Promise<void> {
     const now = Date.now();
     db.delete(sessions).where(lt(sessions.expiresAt, now)).run();
     db.delete(authFlows).where(lt(authFlows.expiresAt, now)).run();

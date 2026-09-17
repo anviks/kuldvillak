@@ -16,6 +16,8 @@ import {
     type ServerToClientEvents,
     type TimerKind,
 } from "@kuldvillak/shared";
+import { snapshotRoom, type PersistedRoom } from "./rooms-store";
+import type { WriteQueue } from "./write-queue";
 import {
     anyoneCanBuzz,
     findClue,
@@ -95,8 +97,9 @@ function reply<T>(cb: unknown, payload: T): void {
 export function registerHandlers(
     io: TypedServer,
     registry: RoomRegistry,
-    loadBoard: (boardId: string, email: string) => Board | null,
-    persist: (room: Room) => void,
+    loadBoard: (boardId: string, email: string) => Promise<Board | null>,
+    persist: (code: string, snapshot: PersistedRoom) => Promise<void>,
+    writes: WriteQueue,
 ): void {
     /** Drops any pending window. Safe when none is running. */
     function clearDeadline(room: Room): void {
@@ -229,12 +232,23 @@ export function registerHandlers(
     }
 
     /**
-     * Clients and disk see the same change at the same moment, so a restart
-     * resumes from exactly what the room last showed.
+     * Broadcasts a change and records it.
+     *
+     * Deliberately not async. The room in memory is what the game is played
+     * from; the database is a mirror kept for restarts. Making handlers wait on
+     * a disk write would buy nothing and would put an await inside the handlers
+     * whose running to completion is what makes the buzz race safe without a
+     * lock.
+     *
+     * So the snapshot is taken here, synchronously, and the write is queued. A
+     * write that fails is logged and the game carries on, because a room that
+     * cannot be saved is still a room that can be played.
      */
     function push(room: Room): void {
         broadcast(io, room);
-        persist(room);
+
+        const snapshot = snapshotRoom(room);
+        writes.enqueue(room.code, () => persist(room.code, snapshot));
     }
 
     /**
@@ -286,7 +300,7 @@ export function registerHandlers(
         /** Resolves the room this socket hosts, or null if it isn't a host. */
         const asHost = (): Room | null => registry.findHostBySocket(socket.id);
 
-        socket.on("createRoom", (input, cb) => {
+        socket.on("createRoom", async (input, cb) => {
             const parsed = CreateRoomInput.safeParse(input);
             if (!parsed.success) return reply(cb, fail("Vigane päring"));
 
@@ -294,7 +308,7 @@ export function registerHandlers(
             const identity = socket.data.identity;
             if (!identity) return reply(cb, fail("Logi sisse"));
 
-            const board = loadBoard(parsed.data.boardId, identity.email);
+            const board = await loadBoard(parsed.data.boardId, identity.email);
             if (!board) return reply(cb, fail("Tabelit ei leitud"));
 
             detachFromRooms(socket);
