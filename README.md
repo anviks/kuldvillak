@@ -5,7 +5,7 @@ Host runs the board on a laptop, the projector shows a read-only screen, and eve
 else joins by scanning a QR code.
 
 Boards are authored in a browser editor, owned by a signed-in user and stored in
-SQLite. A game runs across three surfaces: the host console, a shared screen, and
+Postgres. A game runs across three surfaces: the host console, a shared screen, and
 a buzzer on each player's phone. Games survive a server restart.
 
 The rules in place are the buzzer loop and scoring, top-down category order,
@@ -103,10 +103,12 @@ flush pending edits first, because they replace the whole local board.
 A room snapshots its board when it is created, so editing a board mid-game cannot
 alter a game in progress. There is a test for exactly that.
 
-The database is a single SQLite file at `apps/server/data/kuldvillak.db`
-(`DATABASE_PATH` to override, `:memory:` in tests). Note that WAL mode means the
-`.db` file alone is **not** the whole database -- copying it without the `-wal`
-sidecar silently gives you an empty or stale snapshot.
+The database is **Postgres**, reached through `DATABASE_URL`. Tests pass
+`memory://`, which runs [PGlite](https://pglite.dev) -- genuinely Postgres,
+compiled to WebAssembly and running in-process, so every test gets a real
+database of its own with the behaviour it is deployed against, and none of it
+needs a container to run. `pglite://<dir>` is the same thing on disk, for the
+handful of tests that close a database and open it again.
 
 ### Migrations
 
@@ -118,23 +120,18 @@ pnpm --filter @kuldvillak/server db:check      # collisions between branches
 ```
 
 Migrations are applied on startup and recorded in `__drizzle_migrations`, so
-each runs exactly once, in order. **Review the generated SQL**: SQLite cannot
-alter a column in place, so anything beyond adding one becomes a table rebuild.
+each runs exactly once, in order.
 
-**Migrations run with foreign keys off, deliberately.** A rebuild drops the old
-table, and with enforcement on that DROP performs an implicit `DELETE FROM`
-which cascades -- so replacing the `boards` table deletes every category, clue
-and final belonging to every board. The generated SQL does carry
-`PRAGMA foreign_keys=OFF`, but the migrator runs inside a transaction and that
-pragma is a no-op inside one, so `createDb` sets it where there is no
-transaction to ignore it, runs `foreign_key_check` afterwards, and turns
-enforcement back on.
+This used to come with a serious warning, and the warning is the reason the
+database is Postgres. SQLite cannot alter a column in place, so drizzle changed
+one by building a new table, copying, dropping the old and renaming -- and with
+foreign keys enforced, that `DROP` performed an implicit `DELETE FROM` which
+cascaded. Changing a column default on `boards` emptied 45 categories and 230
+clues out of a real database. It needed a pragma set outside any transaction, a
+`foreign_key_check` afterwards, and a regression test, to be safe.
 
-This is not a precaution against something imagined. Changing a column default
-on `boards` emptied 45 categories and 230 clues out of a real database, and it
-was survivable only because that data was disposable at the time. A test now
-migrates a populated old database to the current schema and asserts everything
-hanging off a board is still there.
+None of that is expressible here. `ALTER TABLE ... SET DEFAULT` is a catalogue
+update: no new table, no copy, no drop, nothing to cascade.
 
 This replaced a stateless approach that inspected the current shape on each boot
 and inferred what to do. It caused two incidents -- an index created before the
@@ -352,7 +349,7 @@ migrated without it.
   a tabloo is attached and points at it while none is, so the hint disappears
   once satisfied instead of nagging.
 - **Games outlive the process running them.** Rooms are kept in memory for
-  speed but written to SQLite on every state change, and restored on boot, so a
+  speed but written to the database on every state change, and restored on boot, so a
   deploy or a reboot mid-game does not cost everyone their scores and their room
   code. The host and the phones reconnect through the same token machinery they
   already use for a dropped connection.
@@ -401,18 +398,14 @@ An image removes the directory from the question. The server holds no
 `node_modules`, no compiler, no pnpm, no Node and no registry login. The only
 host paths involved are two bind mounts.
 
-It also decouples the app from the server's Node. `better-sqlite3` compiles a
-binding against a particular ABI and libc; when that was the host's
-`/usr/bin/node`, an `apt upgrade` would break it and the service would die on
-its _next restart_, well after the cause. In the image, Node and the binding
-travel together.
+It also decouples the app from the server's Node, which used to matter a great
+deal: `better-sqlite3` compiled a binding against a particular ABI and libc, so
+an `apt upgrade` could break it and the service would die on its _next restart_,
+well after the cause.
 
-Both stages of the `Dockerfile` use the same base for that reason -- the
-node_modules the runtime stage receives were assembled against exactly that
-libc. Alpine is the usual warning here, though not for this dependency:
-better-sqlite3 13 ships prebuilt bindings for musl as well as glibc and chooses
-between them at runtime, so it would work. Debian is the conservative default,
-and the size difference does not matter on a home server.
+That dependency is gone. The Postgres driver is plain JavaScript, so there is
+no compiler in the build stage, no obligation for the two stages to share a
+libc, and no way for an image that installs cleanly to fail to load at runtime.
 
 ### What runs in the container
 
@@ -424,9 +417,12 @@ build could resolve something that was never tested.
 
 ```yaml
 volumes:
-    - /var/lib/kuldvillak:/data # the database and its -wal/-shm sidecars
     - /etc/kuldvillak:/etc/kuldvillak:ro # the allowlist
 ```
+
+The database is a service of its own, on a private network the proxy is not
+attached to, keeping its data in a named volume. Nothing is published: there is
+no port on the host to reach it through.
 
 **The allowlist mount is the directory, not the file.** Bind-mounting a single
 file binds an inode, and editors save by writing a new file and renaming over
@@ -436,9 +432,15 @@ directory is what keeps "one line and a save" true inside a container.
 
 `read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]` and
 `no-new-privileges` are the container equivalent of what the systemd unit used
-to assert. The app writes only to `/data`, which is a bind mount and stays
-writable. If the container ever refuses to start, `read_only` is the first line
-to suspect.
+to assert. The app writes nothing to its own filesystem now that its state
+lives in Postgres. If the container ever refuses to start, `read_only` is the
+first line to suspect.
+
+The app **retries the database on boot** rather than trusting `depends_on`.
+"Started" is not "ready" -- Postgres runs recovery before it listens -- and an
+app that crashes on that race gets restarted and usually succeeds the second
+time, which reads as a flapping service rather than as a startup ordering
+problem. The healthcheck condition in compose is belt and braces on top.
 
 `HOST=0.0.0.0` inside the container, which sounds worse than it is: the network
 namespace is the boundary, the container publishes no ports, and Caddy reaches
@@ -451,9 +453,6 @@ some unrelated change to Docker's address pool.
 ### Setting up the server, once
 
 ```bash
-# uid 1000 is the `node` user the image runs as; a bind mount keeps host
-# ownership, so the two have to agree.
-sudo install -d -o 1000 -g 1000 /var/lib/kuldvillak
 sudo install -d -m 755 /etc/kuldvillak
 sudo install -m 644 /dev/null /etc/kuldvillak/allowed-emails
 
@@ -461,13 +460,19 @@ sudo install -d -m 755 /srv/kuldvillak
 sudo install -m 600 .env.example /srv/kuldvillak/.env   # then fill it in
 ```
 
-`.env` carries the deployment-specific values and `OIDC_CLIENT_SECRET`. It is
-gitignored, excluded from the sync, and never lands in the image -- the image
-is the same artifact wherever it runs.
+`.env` carries the deployment-specific values, `OIDC_CLIENT_SECRET` and the
+database password. It is gitignored, excluded from the sync, and never lands in
+the image -- the image is the same artifact wherever it runs.
 
-**Keep the database out of `/srv/kuldvillak`.** `deploy.sh` syncs that
-directory with `--delete`, which would take the database and every board with
-it. `/var/lib/kuldvillak` is somewhere the deploy never touches.
+`POSTGRES_PASSWORD` and the one inside `DATABASE_URL` have to match, and are
+written out twice rather than interpolated: whether compose expands variables
+inside an `env_file` depends on its version, and a URL that silently contains
+the literal `${POSTGRES_PASSWORD}` fails as an authentication error pointing
+nowhere near the cause.
+
+**The database is a named volume, so `deploy.sh` cannot touch it.** That sync
+runs with `--delete` over `/srv/kuldvillak`; the previous arrangement kept the
+file in `/var/lib/kuldvillak` for the same reason.
 
 Caddy needs one line, and no `extra_hosts`:
 
@@ -482,6 +487,18 @@ Both containers must be on the same external network:
 
 ```bash
 docker network create proxy   # if it does not exist yet
+```
+
+### Moving from the SQLite deployment
+
+The database changed from a SQLite file to a Postgres service, and nothing
+carries the old data across -- the first deploy starts empty and reseeds the
+sample board. Two things on the server are then orphaned and can go:
+
+```bash
+sudo rm -rf /var/lib/kuldvillak            # the old database and its sidecars
+sudo systemctl disable --now kuldvillak    # the old unit, replaced by compose
+sudo rm /etc/systemd/system/kuldvillak.service
 ```
 
 ### Rolling back
