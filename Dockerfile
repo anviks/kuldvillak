@@ -1,11 +1,30 @@
-# Two stages on the same base, deliberately. better-sqlite3 compiles a binding
-# against a particular Node ABI and libc, so the image that runs it has to be
-# the image that built it -- swapping the runtime to alpine here is the classic
-# way to get a module that installs cleanly and then cannot be loaded.
+# node:22-bookworm-slim reads as: the official Node image, Node 22, on Debian 12
+# ("bookworm"), in the trimmed variant that drops the build tools and manuals the
+# full image carries.
+#
+#   22        matches the esbuild target and package.json engines. The
+#             better-sqlite3 binding is Node-API and so is not tied to a Node
+#             major, but the rest of the code is.
+#   bookworm  pinned rather than the bare `-slim`, which follows whatever Debian
+#             the image maintainers move to next. A native module should not
+#             find its libc changed by a rebuild nobody asked for.
+#   slim      the compiler comes back below, in the build stage only, so the
+#             runtime image ships without one.
+#
+# Debian rather than Alpine is a preference here, not a requirement:
+# better-sqlite3 13 ships prebuilt bindings for musl as well as glibc and picks
+# between them at runtime, so Alpine would work. Debian is the conservative
+# default and the size difference is irrelevant for a home server.
+#
+# Both stages share the base so that nothing depends on that runtime selection
+# being right -- the node_modules the runtime stage receives were assembled
+# against exactly this libc.
 FROM node:22-bookworm-slim AS build
 
-# better-sqlite3 prefers a prebuilt binding and falls back to compiling one.
-# Without these, that fallback fails and the failure reads as a network error.
+# better-sqlite3 ships its binding prebuilt, so nothing is actually compiled --
+# but its binding.gyp exists, which is enough for pnpm to run node-gyp against
+# it, and node-gyp needs a toolchain present to configure even when it then
+# builds nothing. Cheap insurance in a stage that is thrown away.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*

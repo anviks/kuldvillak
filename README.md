@@ -407,9 +407,12 @@ binding against a particular ABI and libc; when that was the host's
 its _next restart_, well after the cause. In the image, Node and the binding
 travel together.
 
-Both stages of the `Dockerfile` use the same base for that reason. Swapping the
-runtime to Alpine is the classic way to get a module that installs cleanly and
-then cannot be loaded.
+Both stages of the `Dockerfile` use the same base for that reason -- the
+node_modules the runtime stage receives were assembled against exactly that
+libc. Alpine is the usual warning here, though not for this dependency:
+better-sqlite3 13 ships prebuilt bindings for musl as well as glibc and chooses
+between them at runtime, so it would work. Debian is the conservative default,
+and the size difference does not matter on a home server.
 
 ### What runs in the container
 
