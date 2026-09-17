@@ -2,32 +2,16 @@
 # ("bookworm"), in the trimmed variant that drops the build tools and manuals the
 # full image carries.
 #
-#   22        matches the esbuild target and package.json engines. The
-#             better-sqlite3 binding is Node-API and so is not tied to a Node
-#             major, but the rest of the code is.
+#   22        matches the esbuild target and package.json engines.
 #   bookworm  pinned rather than the bare `-slim`, which follows whatever Debian
-#             the image maintainers move to next. A native module should not
-#             find its libc changed by a rebuild nobody asked for.
-#   slim      the compiler comes back below, in the build stage only, so the
-#             runtime image ships without one.
+#             the image maintainers move to next.
+#   slim      nothing here needs a compiler.
 #
-# Debian rather than Alpine is a preference here, not a requirement:
-# better-sqlite3 13 ships prebuilt bindings for musl as well as glibc and picks
-# between them at runtime, so Alpine would work. Debian is the conservative
-# default and the size difference is irrelevant for a home server.
-#
-# Both stages share the base so that nothing depends on that runtime selection
-# being right -- the node_modules the runtime stage receives were assembled
-# against exactly this libc.
+# There are no native modules left. The database driver is plain JavaScript, so
+# the build stage installs no toolchain, the two stages are not obliged to share
+# a libc, and an image that installs cleanly cannot fail to load at runtime --
+# which is the whole class of problem better-sqlite3 used to bring with it.
 FROM node:22-bookworm-slim AS build
-
-# better-sqlite3 ships its binding prebuilt, so nothing is actually compiled --
-# but its binding.gyp exists, which is enough for pnpm to run node-gyp against
-# it, and node-gyp needs a toolchain present to configure even when it then
-# builds nothing. Cheap insurance in a stage that is thrown away.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 make g++ \
-    && rm -rf /var/lib/apt/lists/*
 
 # Corepack fetches the pnpm named in package.json's packageManager field, and
 # will sit waiting for a confirmation nobody is there to give.
@@ -46,10 +30,10 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build
 
-# The build emits a manifest of runtime dependencies pinned to exact versions,
-# and a pnpm-workspace.yaml that lets better-sqlite3 build its binding.
+# The build emits a manifest of runtime dependencies pinned to exact versions.
 # Installing it here rather than on the server is the point of all this: the
-# server needs no Node, no pnpm, no compiler and no registry.
+# server needs no Node, no pnpm and no registry. Nothing in it runs an install
+# script, so there is no build-script allowlist to carry either.
 #
 # Copied out of the workspace first. Installed in place, pnpm would be resolving
 # inside a directory that still has a workspace root above it, and the whole
@@ -67,7 +51,6 @@ ENV NODE_ENV=production
 # interface exposes nothing that the published ports do not already.
 ENV HOST=0.0.0.0
 ENV PORT=3000
-ENV DATABASE_PATH=/data/kuldvillak.db
 
 USER node
 EXPOSE 3000

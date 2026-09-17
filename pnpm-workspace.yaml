@@ -4,6 +4,10 @@ packages:
 
 # esbuild fetches its native binary in a postinstall; Vite cannot build without it.
 allowBuilds:
-    # Native module; compiles a binding during install.
-    better-sqlite3: true
+    # drizzle-orm lists every driver it supports as an optional peer, so pnpm
+    # resolves this one even though nothing imports it any more. Explicitly false
+    # rather than absent: there is nothing to compile for a package we do not use,
+    # and it never reaches the built artifact, whose manifest lists only real
+    # dependencies.
+    better-sqlite3: false
     esbuild: true

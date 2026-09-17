@@ -9,9 +9,8 @@
  * around it.
  *
  * Only our own code is bundled. Dependencies stay external and are installed
- * at the destination from the pinned manifest written below -- bundling them
- * would buy nothing, since better-sqlite3 is native and needs a real install
- * wherever it runs.
+ * at the destination from the pinned manifest written below, which keeps the
+ * bundle to what we wrote and leaves the dependency tree inspectable.
  */
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -55,8 +54,14 @@ await build({
     target: "node22",
     format: "esm",
     sourcemap: true,
-    // Subpaths too: drizzle-orm is imported as drizzle-orm/better-sqlite3.
-    external: runtimeDeps.flatMap((name) => [name, `${name}/*`]),
+    // Subpaths too: drizzle-orm is imported as drizzle-orm/node-postgres.
+    external: [
+        ...runtimeDeps.flatMap((name) => [name, `${name}/*`]),
+        // Test-only, reached through a dynamic import that production never
+        // takes. External so esbuild leaves the import alone rather than
+        // pulling a WebAssembly Postgres into the server bundle.
+        "@electric-sql/pglite",
+    ],
     // Resolved rather than guessed at runtime; see src/paths.ts.
     define: { "process.env.KULDVILLAK_BUNDLED": '"1"' },
 });
@@ -76,14 +81,6 @@ await writeFile(
         null,
         4,
     ) + "\n",
-);
-
-// pnpm refuses to run install scripts unless a workspace file allows them, and
-// better-sqlite3 builds its binding in one. Without this the deploy installs
-// cleanly and then fails at the first query.
-await writeFile(
-    join(OUT, "pnpm-workspace.yaml"),
-    "allowBuilds:\n    better-sqlite3: true\n",
 );
 
 console.log(`built ${OUT}`);
