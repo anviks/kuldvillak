@@ -464,11 +464,11 @@ sudo install -m 600 .env.example /srv/kuldvillak/.env   # then fill it in
 database password. It is gitignored, excluded from the sync, and never lands in
 the image -- the image is the same artifact wherever it runs.
 
-`POSTGRES_PASSWORD` and the one inside `DATABASE_URL` have to match, and are
-written out twice rather than interpolated: whether compose expands variables
-inside an `env_file` depends on its version, and a URL that silently contains
-the literal `${POSTGRES_PASSWORD}` fails as an authentication error pointing
-nowhere near the cause.
+`POSTGRES_PASSWORD` is the only place the database password is written.
+`DATABASE_URL` is assembled from it in the compose file's `environment:` block,
+which is where variable interpolation from `.env` is the documented behaviour --
+as opposed to inside an `env_file`, where whether it expands depends on the
+compose version.
 
 **The database is a named volume, so `deploy.sh` cannot touch it.** That sync
 runs with `--delete` over `/srv/kuldvillak`; the previous arrangement kept the

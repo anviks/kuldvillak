@@ -6,6 +6,14 @@ services:
         restart: unless-stopped
         # Deployment-specific values and the client secret; see .env.example.
         env_file: [.env]
+        environment:
+            # Assembled here rather than written into .env, so the password
+            # lives in exactly one place. Interpolation in the compose file
+            # itself reads .env from the project directory -- the same
+            # mechanism the postgres service below already depends on, and
+            # unlike interpolation inside an env_file, it does not vary by
+            # compose version.
+            DATABASE_URL: postgres://kuldvillak:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/kuldvillak
         volumes:
             # The directory, deliberately, not the file inside it. Bind-mounting
             # a single file binds an inode, and editors save by writing a new
