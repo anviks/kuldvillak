@@ -1,6 +1,3 @@
-# Its own file rather than a service in the proxy stack: deploying the app
-# should never mean touching the thing that routes to it. They meet on the
-# `proxy` network, which already exists for exactly this.
 services:
     kuldvillak:
         build: .
@@ -19,9 +16,6 @@ services:
         networks: [proxy, kuldvillak]
         depends_on:
             postgres:
-                # Started is not ready: Postgres runs recovery before it
-                # listens. The app retries anyway, so this only saves it the
-                # retries -- belt and braces, cheaply.
                 condition: service_healthy
 
         # The container equivalent of what the systemd unit was asserting.
@@ -42,8 +36,6 @@ services:
             POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
         volumes:
             - kuldvillak-db:/var/lib/postgresql/data
-        # Only the app talks to it, and only over the private network. Nothing
-        # is published: there is no port on the host to find.
         networks: [kuldvillak]
         healthcheck:
             test: ["CMD-SHELL", "pg_isready -U kuldvillak -d kuldvillak"]
