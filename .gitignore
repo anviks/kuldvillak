@@ -11,3 +11,5 @@ dist/
 *.db-shm
 .DS_Store
 *.log
+# Deployment-local config; created on the server, never carried in the repo.
+/config/

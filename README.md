@@ -168,7 +168,7 @@ OIDC_ISSUER=https://accounts.google.com
 OIDC_CLIENT_ID=<client id>
 OIDC_CLIENT_SECRET=<client secret>
 PUBLIC_URL=https://kuldvillak.example.com     # builds the redirect URI
-AUTH_ALLOWED_EMAILS_FILE=/etc/kuldvillak/allowed-emails   # preferred
+AUTH_ALLOWED_EMAILS_FILE=/etc/kuldvillak/allowed-emails   # preferred; a path inside the container
 AUTH_ALLOWED_EMAILS=you@example.com,friend@example.com    # or inline
 ```
 
@@ -417,8 +417,24 @@ build could resolve something that was never tested.
 
 ```yaml
 volumes:
-    - /etc/kuldvillak:/etc/kuldvillak:ro # the allowlist
+    - ./config:/etc/kuldvillak:ro # the allowlist
 ```
+
+Host side beside the compose file, container side in `/etc` where config
+belongs. Everything a deployment needs and the repository does not carry then
+lives in one directory:
+
+```
+/srv/kuldvillak/
+├── …                     the repository, replaced on every deploy
+├── .env                  secrets and deployment-specific values
+└── config/allowed-emails who may sign in
+```
+
+That is one directory to back up and one to delete. It also has to be this way
+for `.env`: compose reads it from the project directory to interpolate
+`${POSTGRES_PASSWORD}`, so it cannot live elsewhere without adding
+`--env-file` to every invocation.
 
 The database is a service of its own, on a private network the proxy is not
 attached to, keeping its data in a named volume. Nothing is published: there is
@@ -453,10 +469,8 @@ some unrelated change to Docker's address pool.
 ### Setting up the server, once
 
 ```bash
-sudo install -d -m 755 /etc/kuldvillak
-sudo install -m 644 /dev/null /etc/kuldvillak/allowed-emails
-
-sudo install -d -m 755 /srv/kuldvillak
+sudo install -d -m 755 /srv/kuldvillak/config
+sudo install -m 644 /dev/null /srv/kuldvillak/config/allowed-emails
 sudo install -m 600 .env.example /srv/kuldvillak/.env   # then fill it in
 ```
 
@@ -470,9 +484,15 @@ which is where variable interpolation from `.env` is the documented behaviour --
 as opposed to inside an `env_file`, where whether it expands depends on the
 compose version.
 
-**The database is a named volume, so `deploy.sh` cannot touch it.** That sync
-runs with `--delete` over `/srv/kuldvillak`; the previous arrangement kept the
-file in `/var/lib/kuldvillak` for the same reason.
+**`deploy.sh` syncs that directory with `--delete`**, so `.env` and `config/`
+are excluded from the transfer -- anchored as `/.env` and `/config` so they mean
+the deployment's own, not any file of that name further down the tree. The
+script then checks both are still there and stops before restarting anything if
+they are not: `--delete` plus a mistaken exclude is exactly how a deployment
+quietly loses the two things the repository does not carry.
+
+The database is a named volume and is not in that directory at all, so no
+exclude is protecting it.
 
 Caddy needs one line, and no `extra_hosts`:
 

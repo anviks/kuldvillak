@@ -15,12 +15,17 @@ services:
             # compose version.
             DATABASE_URL: postgres://kuldvillak:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/kuldvillak
         volumes:
+            # Host side beside the compose file, container side in /etc where
+            # config belongs. Everything this deployment needs and the repository
+            # does not carry then lives in one directory, which is one thing to
+            # back up and one thing to delete.
+            #
             # The directory, deliberately, not the file inside it. Bind-mounting
             # a single file binds an inode, and editors save by writing a new
             # file and renaming over the old one -- so the container would go on
             # reading the original for as long as it ran, and the allowlist
             # would appear to ignore every edit.
-            - /etc/kuldvillak:/etc/kuldvillak:ro
+            - ./config:/etc/kuldvillak:ro
         networks: [proxy, kuldvillak]
         depends_on:
             postgres:

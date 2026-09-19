@@ -20,12 +20,32 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 echo "→ syncing source to $KULDVILLAK_HOST:$REMOTE_PATH"
 # Everything the image build makes for itself is excluded: sending it would be
 # slower and, for node_modules, actively wrong across two machines.
+#
+# The leading slash anchors these to the top of the transfer, so `/config` means
+# the deployment's own config directory and not some directory of that name
+# further down the tree.
 rsync -a --delete \
     --exclude .git \
     --exclude node_modules \
     --exclude dist \
-    --exclude .env \
+    --exclude /.env \
+    --exclude /config \
     "$here/" "$KULDVILLAK_HOST:$REMOTE_PATH/"
+
+# --delete plus a mistaken exclude is how a deployment quietly loses the two
+# things that are not in the repository. Checking costs one round trip and
+# turns that into a stop rather than a surprise.
+echo "→ checking the local configuration survived"
+ssh "$KULDVILLAK_HOST" "
+    missing=
+    for f in .env config/allowed-emails; do
+        [ -e '$REMOTE_PATH'/\$f ] || missing=\"\$missing \$f\"
+    done
+    if [ -n \"\$missing\" ]; then
+        echo \"missing from $REMOTE_PATH:\$missing\" >&2
+        exit 1
+    fi
+"
 
 echo "→ building and restarting"
 ssh "$KULDVILLAK_HOST" "cd '$REMOTE_PATH' && docker compose up -d --build"
