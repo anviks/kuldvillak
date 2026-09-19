@@ -382,9 +382,13 @@ Deploying is one command:
 KULDVILLAK_HOST=user@server ./deploy.sh
 ```
 
-It syncs the source, builds the image on the server, restarts the container and
-waits for its healthcheck. Once this repository has a remote, replace the rsync
-in `deploy.sh` with a `git pull` in the same place; nothing else changes.
+The server fetches the commit from `origin`, builds the image itself, restarts
+the container and waits for its healthcheck.
+
+It **refuses to deploy a dirty tree or unpushed commits**. The server deploys a
+commit, so either would put something live that is not the thing being looked
+at -- and it resets to that exact SHA rather than to `origin/<branch>`, so
+somebody else pushing in between cannot change what goes out.
 
 ### Why an image
 
@@ -468,11 +472,26 @@ some unrelated change to Docker's address pool.
 
 ### Setting up the server, once
 
+The repository is private, so the server needs read access of its own. A
+**deploy key** is the narrow way to give it: a key pair that can read one
+repository and nothing else.
+
 ```bash
-sudo install -d -m 755 /srv/kuldvillak/config
-sudo install -m 644 /dev/null /srv/kuldvillak/config/allowed-emails
-sudo install -m 600 .env.example /srv/kuldvillak/.env   # then fill it in
+# on the server
+ssh-keygen -t ed25519 -f ~/.ssh/kuldvillak-deploy -N ''
+cat ~/.ssh/kuldvillak-deploy.pub    # → GitHub → repo → Settings → Deploy keys
+                                    #   (leave "Allow write access" off)
+printf 'Host github-kuldvillak\n  HostName github.com\n  User git\n  IdentityFile ~/.ssh/kuldvillak-deploy\n' >> ~/.ssh/config
+
+sudo git clone git@github-kuldvillak:<you>/kuldvillak.git /srv/kuldvillak
+cd /srv/kuldvillak
+sudo install -d -m 755 config
+sudo install -m 644 /dev/null config/allowed-emails
+sudo install -m 600 .env.example .env    # then fill it in
 ```
+
+Clone first: `git clone` wants an empty directory, so creating `config/` before
+it would stop the clone.
 
 `.env` carries the deployment-specific values, `OIDC_CLIENT_SECRET` and the
 database password. It is gitignored, excluded from the sync, and never lands in
@@ -484,15 +503,12 @@ which is where variable interpolation from `.env` is the documented behaviour --
 as opposed to inside an `env_file`, where whether it expands depends on the
 compose version.
 
-**`deploy.sh` syncs that directory with `--delete`**, so `.env` and `config/`
-are excluded from the transfer -- anchored as `/.env` and `/config` so they mean
-the deployment's own, not any file of that name further down the tree. The
-script then checks both are still there and stops before restarting anything if
-they are not: `--delete` plus a mistaken exclude is exactly how a deployment
-quietly loses the two things the repository does not carry.
+**`.env` and `config/` are untracked and gitignored**, so `git reset --hard`
+leaves them alone. That is the main reason the deploy is a fetch rather than a
+file sync: there is no `--delete` to exclude them from, and nothing to check
+survived it.
 
-The database is a named volume and is not in that directory at all, so no
-exclude is protecting it.
+The database is a named volume and is not in that directory at all.
 
 Caddy needs one line, and no `extra_hosts`:
 
@@ -523,17 +539,20 @@ sudo rm /etc/systemd/system/kuldvillak.service
 
 ### Rolling back
 
-`docker compose up -d --build` tags the image `latest`, so the previous one is
-still on the server until it is pruned:
+What is deployed is a commit, so going back is checking out an earlier one and
+rebuilding:
 
 ```bash
-ssh user@server 'docker images kuldvillak'
+ssh user@server 'cd /srv/kuldvillak && git checkout <sha> && docker compose up -d --build'
 ```
 
-Retagging one of those and bringing the service up again is the fastest way
-back. For a rollback story that does not depend on what is still cached
-locally, build with a tag per commit and push to a registry -- worth doing if
-this ever stops being a home server.
+`git log` on the server says what has been deployed and when. The next
+`./deploy.sh` resets to the branch tip again, so nothing has to be undone
+afterwards.
+
+A migration that has already run is not undone by checking out the commit
+before it -- schema changes need their own reversal, which is the usual reason
+to prefer additive ones.
 
 ### The tunnel
 
