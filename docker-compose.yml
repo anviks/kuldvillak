@@ -48,7 +48,7 @@ services:
             # Read from .env; the app's DATABASE_URL has to carry the same one.
             POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
         volumes:
-            - kuldvillak-db:/var/lib/postgresql/data
+            - kuldvillak-db:/var/lib/postgresql
         networks: [kuldvillak]
         healthcheck:
             test: ["CMD-SHELL", "pg_isready -U kuldvillak -d kuldvillak"]
