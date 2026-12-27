@@ -11,6 +11,7 @@
     },
     "dependencies": {
         "@kuldvillak/shared": "workspace:*",
+        "@sentry/vue": "^11.29.0",
         "@vueuse/core": "^14.4.0",
         "pinia": "^4.0.3",
         "qrcode.vue": "^3.10.0",

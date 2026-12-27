@@ -98,6 +98,12 @@ describe("authentication", () => {
         const res = await server.app.inject({ url: "/health" });
         expect(res.statusCode).toBe(200);
     });
+
+    it("reports ready while the database answers", async () => {
+        const res = await server.app.inject({ url: "/health/ready" });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({ ok: true });
+    });
 });
 
 describe("ownership", () => {

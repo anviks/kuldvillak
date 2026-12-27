@@ -1,4 +1,7 @@
+import "./instrument";
 import { existsSync } from "node:fs";
+import * as Sentry from "@sentry/node";
+import { sql } from "drizzle-orm";
 import Fastify, { type FastifyInstance } from "fastify";
 import fastifyStatic from "@fastify/static";
 import { Server } from "socket.io";
@@ -135,10 +138,13 @@ export async function buildServer(
     } = {},
 ): Promise<BuiltServer> {
     const app = Fastify({ logger: opts.logger ?? false });
+    Sentry.setupFastifyErrorHandler(app);
     const registry = new RoomRegistry();
-    const writes = createWriteQueue((error, code) =>
-        app.log.error({ err: error, code }, "failed to save room"),
-    );
+    // The queue swallows its errors, so they never reach Sentry on their own.
+    const writes = createWriteQueue((error, code) => {
+        app.log.error({ err: error, code }, "failed to save room");
+        Sentry.captureException(error);
+    });
     const database =
         opts.database ??
         (await createDb(
@@ -156,6 +162,15 @@ export async function buildServer(
     await sweepExpired(db);
 
     app.get("/health", async () => ({ ok: true, rooms: registry.size }));
+    app.get("/health/ready", async (request, reply) => {
+        try {
+            await db.execute(sql`select 1`);
+            return { ok: true };
+        } catch (error) {
+            request.log.error({ err: error }, "database not ready");
+            return reply.code(503).send({ ok: false });
+        }
+    });
     registerAuthRoutes(app, db, {
         client: resolved.client,
         isAllowed: resolved.isAllowed,
