@@ -369,26 +369,28 @@ migrated without it.
   are marked disconnected but keep their name and score for a 5-minute grace period,
   and the phone re-attaches with a token stored in `localStorage`.
 
-## Deployment (Docker Compose behind a tunnel)
+## Deployment (an image, run by the server)
 
 ```
 phone ──TLS──▶ Cloudflare edge ──▶ cloudflared ──▶ Caddy ──▶ kuldvillak:3000
                                    (token)         (TLS)     (proxy network)
 ```
 
-Deploying is one command:
+This repository produces an image; how and where it runs is the server's
+business, declared in the server's own NixOS configuration alongside Caddy,
+the tunnel and Postgres.
+
+A release is a git tag. Pushing one builds `ghcr.io/anviks/kuldvillak:<tag>`
+(`.github/workflows/image.yml`):
 
 ```bash
-KULDVILLAK_HOST=user@server ./deploy.sh
+git tag v1.2.0 && git push origin v1.2.0
 ```
 
-The server fetches the commit from `origin`, builds the image itself, restarts
-the container and waits for its healthcheck.
-
-It **refuses to deploy a dirty tree or unpushed commits**. The server deploys a
-commit, so either would put something live that is not the thing being looked
-at -- and it resets to that exact SHA rather than to `origin/<branch>`, so
-somebody else pushing in between cannot change what goes out.
+**Deploying is pinning that tag** in the server's config and rebuilding it, so
+the server's config history says what is live and since when. Treat tags as
+immutable: moving one rebuilds the image under the same name, and the server
+would not notice it had changed.
 
 ### Why an image
 
@@ -399,19 +401,12 @@ read at runtime by a _different_ user, on a filesystem whose modes came from
 somewhere else entirely -- three parties with opinions about one directory.
 
 An image removes the directory from the question. The server holds no
-`node_modules`, no compiler, no pnpm, no Node and no registry login. The only
-host paths involved are two bind mounts.
+`node_modules`, no compiler, no pnpm, no Node and no checkout of this
+repository. It also decouples the app from the server's Node: the Postgres
+driver is plain JavaScript, so nothing in the image is compiled against a
+particular ABI or libc.
 
-It also decouples the app from the server's Node, which used to matter a great
-deal: `better-sqlite3` compiled a binding against a particular ABI and libc, so
-an `apt upgrade` could break it and the service would die on its _next restart_,
-well after the cause.
-
-That dependency is gone. The Postgres driver is plain JavaScript, so there is
-no compiler in the build stage, no obligation for the two stages to share a
-libc, and no way for an image that installs cleanly to fail to load at runtime.
-
-### What runs in the container
+### What the image expects
 
 `pnpm build` produces `apps/server/dist` -- the bundled server, the migrations,
 the built Vue app, and a manifest of runtime dependencies pinned to the exact
@@ -419,178 +414,43 @@ versions installed at build time. The image build installs that manifest and
 keeps the result; the lockfile does not travel with it, so without pinning a
 build could resolve something that was never tested.
 
-```yaml
-volumes:
-    - ./config:/etc/kuldvillak:ro # the allowlist
-```
+The environment it needs is listed in `.env.example`: `DATABASE_URL`,
+`PUBLIC_URL`, the three `OIDC_*` values and `AUTH_ALLOWED_EMAILS_FILE`.
 
-Host side beside the compose file, container side in `/etc` where config
-belongs. Everything a deployment needs and the repository does not carry then
-lives in one directory:
-
-```
-/srv/kuldvillak/
-├── …                     the repository, replaced on every deploy
-├── .env                  secrets and deployment-specific values
-└── config/allowed-emails who may sign in
-```
-
-That is one directory to back up and one to delete. It also has to be this way
-for `.env`: compose reads it from the project directory to interpolate
-`${POSTGRES_PASSWORD}`, so it cannot live elsewhere without adding
-`--env-file` to every invocation.
-
-The database is a service of its own, on a private network the proxy is not
-attached to, keeping its data in a named volume. Nothing is published: there is
-no port on the host to reach it through.
-
-**The allowlist mount is the directory, not the file.** Bind-mounting a single
-file binds an inode, and editors save by writing a new file and renaming over
-the old one -- so the container would go on reading the original for as long as
-it ran, and the allowlist would appear to ignore every edit. Mounting the
-directory is what keeps "one line and a save" true inside a container.
-
-`read_only: true`, `tmpfs: [/tmp]`, `cap_drop: [ALL]` and
-`no-new-privileges` are the container equivalent of what the systemd unit used
-to assert. The app writes nothing to its own filesystem now that its state
-lives in Postgres. If the container ever refuses to start, `read_only` is the
-first line to suspect.
-
-The app **retries the database on boot** rather than trusting `depends_on`.
-"Started" is not "ready" -- Postgres runs recovery before it listens -- and an
-app that crashes on that race gets restarted and usually succeeds the second
-time, which reads as a flapping service rather than as a startup ordering
-problem. The healthcheck condition in compose is belt and braces on top.
-
-`HOST=0.0.0.0` inside the container, which sounds worse than it is: the network
-namespace is the boundary, the container publishes no ports, and Caddy reaches
-it by name over the `proxy` network. That also retires the previous
-arrangement, where the app ran on the host and had to bind the Docker bridge
-gateway so a containerised Caddy could see it -- an address that is not
-guaranteed and whose failure mode was a service that would not start after
-some unrelated change to Docker's address pool.
-
-### Setting up the server, once
-
-The repository is private, so the server needs read access of its own. A
-**deploy key** is the narrow way to give it: a key pair that can read one
-repository and nothing else.
-
-```bash
-# on the server
-ssh-keygen -t ed25519 -f ~/.ssh/kuldvillak-deploy -N ''
-cat ~/.ssh/kuldvillak-deploy.pub    # → GitHub → repo → Settings → Deploy keys
-                                    #   (leave "Allow write access" off)
-printf 'Host github-kuldvillak\n  HostName github.com\n  User git\n  IdentityFile ~/.ssh/kuldvillak-deploy\n' >> ~/.ssh/config
-
-sudo git clone git@github-kuldvillak:<you>/kuldvillak.git /srv/kuldvillak
-cd /srv/kuldvillak
-sudo install -d -m 755 config
-sudo install -m 644 /dev/null config/allowed-emails
-sudo install -m 600 .env.example .env    # then fill it in
-```
-
-Clone first: `git clone` wants an empty directory, so creating `config/` before
-it would stop the clone.
-
-`.env` carries the deployment-specific values, `OIDC_CLIENT_SECRET` and the
-database password. It is gitignored, excluded from the sync, and never lands in
-the image -- the image is the same artifact wherever it runs.
-
-`POSTGRES_PASSWORD` is the only place the database password is written.
-`DATABASE_URL` is assembled from it in the compose file's `environment:` block,
-which is where variable interpolation from `.env` is the documented behaviour --
-as opposed to inside an `env_file`, where whether it expands depends on the
-compose version.
-
-**`.env` and `config/` are untracked and gitignored**, so `git reset --hard`
-leaves them alone. That is the main reason the deploy is a fetch rather than a
-file sync: there is no `--delete` to exclude them from, and nothing to check
-survived it.
-
-The database is a named volume and is not in that directory at all.
-
-Caddy needs one line, and no `extra_hosts`:
-
-```caddy
-kuldvillak.example.com {
-    import cf
-    reverse_proxy kuldvillak:3000
-}
-```
-
-Both containers must be on the same external network:
-
-```bash
-docker network create proxy   # if it does not exist yet
-```
-
-### Moving from the SQLite deployment
-
-The database changed from a SQLite file to a Postgres service, and nothing
-carries the old data across -- the first deploy starts empty and reseeds the
-sample board. Two things on the server are then orphaned and can go:
-
-```bash
-sudo rm -rf /var/lib/kuldvillak            # the old database and its sidecars
-sudo systemctl disable --now kuldvillak    # the old unit, replaced by compose
-sudo rm /etc/systemd/system/kuldvillak.service
-```
+- **The allowlist is mounted as a directory, not a file.** Bind-mounting a
+  single file binds an inode, and editors save by writing a new file and
+  renaming over the old one -- so the container would go on reading the
+  original for as long as it ran, and the allowlist would appear to ignore
+  every edit.
+- **It runs with a read-only root filesystem**, a tmpfs on `/tmp`, every
+  capability dropped and `no-new-privileges`. The app writes nothing to its
+  own filesystem; its state lives in Postgres. If the container ever refuses
+  to start, the read-only root is the first thing to suspect.
+- **It retries the database on boot** for up to 30 seconds rather than trusting
+  start-up ordering. "Started" is not "ready" -- Postgres runs recovery before
+  it listens.
+- **`HOST=0.0.0.0` inside the container**, which sounds worse than it is: the
+  network namespace is the boundary, the container publishes no ports, and
+  Caddy reaches it by name over the `proxy` network.
+- **`/health`** answers while the process is up, and is what the image's
+  `HEALTHCHECK` asks. **`/health/ready`** also queries Postgres and returns 503
+  without it; that is the one for uptime monitoring.
 
 ### Rolling back
 
-What is deployed is a commit, so going back is checking out an earlier one and
-rebuilding:
+Pin the previous tag and rebuild the server. Every release keeps its image, so
+any of them can be put back.
 
-```bash
-ssh user@server 'cd /srv/kuldvillak && git checkout <sha> && docker compose up -d --build'
-```
-
-`git log` on the server says what has been deployed and when. The next
-`./deploy.sh` resets to the branch tip again, so nothing has to be undone
-afterwards.
-
-A migration that has already run is not undone by checking out the commit
+A migration that has already run is not undone by going back to the image
 before it -- schema changes need their own reversal, which is the usual reason
 to prefer additive ones.
 
 ### The tunnel
 
-`cloudflared` runs in one of two modes, and which one you used decides where
-the routing lives.
-
-**Remotely managed** is the dashboard flow, and what the copy-paste install
-command from Zero Trust → Networks → Tunnels gives you. The tunnel runs from a
-token and **there is no config file on the server at all** -- which hostname
-maps to which local service is the "Public Hostname" tab in Cloudflare's UI.
-
-```yaml
-# docker-compose.yml
-cloudflared:
-    image: cloudflare/cloudflared:latest
-    restart: unless-stopped
-    command: tunnel --no-autoupdate run --token ${CF_TUNNEL_TOKEN}
-    networks: [proxy]
-```
-
-The catch is that the routing is invisible from the server: nothing you can
-`cat` will tell you where `kuldvillak.example.com` points. If a request is not
-arriving, that tab is the first place to look, not this repository.
-
-**Locally managed** puts the same rules in `/etc/cloudflared/config.yml` and
-runs as `cloudflared tunnel run <name>`:
-
-```yaml
-tunnel: <tunnel-id>
-credentials-file: /etc/cloudflared/<tunnel-id>.json
-ingress:
-    - hostname: kuldvillak.example.com
-      service: http://caddy:80
-    - service: http_status:404
-```
-
-`systemctl cat cloudflared | grep ExecStart` settles which you have: a
-`--token` means remotely managed, and that file does not exist.
+The tunnel is remotely managed: it runs from a token, and which hostname maps
+to which service is the "Public Hostname" tab in Cloudflare's Zero Trust
+dashboard. Nothing on the server will tell you where `kuldvillak.viks.dev`
+points, so if requests are not arriving, that tab is the first place to look.
 
 ### Things to know about Cloudflare in front of a game
 

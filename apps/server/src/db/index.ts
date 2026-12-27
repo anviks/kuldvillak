@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import { drizzle as drizzlePg } from "drizzle-orm/node-postgres";
 import { migrate as migratePg } from "drizzle-orm/node-postgres/migrator";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
@@ -67,6 +68,8 @@ export async function createDb(url: string): Promise<Database> {
         const dir = url.startsWith("pglite:")
             ? url.slice("pglite://".length)
             : undefined;
+        // PGlite creates the directory itself but not its parents.
+        if (dir) await mkdir(dir, { recursive: true });
         const client = new PGlite(dir);
         const db = drizzle(client, { schema });
         await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
