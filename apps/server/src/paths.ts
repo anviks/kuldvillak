@@ -25,7 +25,7 @@ export const WEB_DIST = BUNDLED
     : join(root, "../web/dist");
 /**
  * Where to look when DATABASE_URL is not set. Only development reaches this:
- * production refuses to guess, and the container always has one.
+ * the container always has one. PGlite on disk, so `pnpm dev` needs no
+ * Postgres running and boards survive a restart.
  */
-export const DEFAULT_DATABASE_URL =
-    "postgres://kuldvillak:kuldvillak@localhost:5432/kuldvillak";
+export const DEFAULT_DATABASE_URL = `pglite://${join(root, ".data", "dev")}`;
