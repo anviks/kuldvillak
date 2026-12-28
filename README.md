@@ -168,8 +168,8 @@ OIDC_ISSUER=https://accounts.google.com
 OIDC_CLIENT_ID=<client id>
 OIDC_CLIENT_SECRET=<client secret>
 PUBLIC_URL=https://kuldvillak.example.com     # builds the redirect URI
-AUTH_ALLOWED_EMAILS_FILE=/etc/kuldvillak/allowed-emails   # preferred; a path inside the container
-AUTH_ALLOWED_EMAILS=you@example.com,friend@example.com    # or inline
+AUTH_ALLOWED_EMAILS=you@example.com,friend@example.com
+AUTH_ALLOWED_EMAILS_FILE=/etc/kuldvillak/allowed-emails   # or a file; takes precedence
 ```
 
 Register `https://<your host>/api/auth/callback` as the redirect URI with the
@@ -221,18 +221,23 @@ anywhere in the app** — nothing to sign up for, reset or lock out — because 
 set of people who host a quiz is small and known. Adding somebody is a line;
 removing them is deleting one.
 
-Prefer the file. One address per line, `#` comments allowed:
+It comes from one of two places:
+
+- **`AUTH_ALLOWED_EMAILS`**, comma-separated. This is what production uses: the
+  list lives in the server's secrets, and changing it restarts the app. Rooms
+  are restored from Postgres on boot and clients reconnect on their own, so a
+  restart mid-game costs a few seconds rather than the game.
+- **`AUTH_ALLOWED_EMAILS_FILE`**, one address per line, `#` comments allowed.
+  It is re-read whenever it changes, so there is no restart at all. In a
+  container, mount the directory holding it, not the file: bind-mounting a
+  single file binds an inode, and editors save by writing a new file and
+  renaming over the old one, so the container would keep reading the original.
 
 ```
 # the people who host
 you@example.com
 friend@example.com   # joined for the christmas quiz
 ```
-
-It is re-read whenever it changes, so adding a friend is a line and a save.
-The environment variable works too, but changing it means editing the unit and
-restarting — and a restart drops every live socket in the middle of whatever
-game is being played.
 
 **The list is checked on every request, not only at sign-in.** Checking it once
 and then issuing a thirty-day cookie would mean removing somebody took up to
@@ -415,13 +420,9 @@ keeps the result; the lockfile does not travel with it, so without pinning a
 build could resolve something that was never tested.
 
 The environment it needs is listed in `.env.example`: `DATABASE_URL`,
-`PUBLIC_URL`, the three `OIDC_*` values and `AUTH_ALLOWED_EMAILS_FILE`.
+`PUBLIC_URL`, the three `OIDC_*` values and `AUTH_ALLOWED_EMAILS`. It mounts
+nothing from the host.
 
-- **The allowlist is mounted as a directory, not a file.** Bind-mounting a
-  single file binds an inode, and editors save by writing a new file and
-  renaming over the old one -- so the container would go on reading the
-  original for as long as it ran, and the allowlist would appear to ignore
-  every edit.
 - **It runs with a read-only root filesystem**, a tmpfs on `/tmp`, every
   capability dropped and `no-new-privileges`. The app writes nothing to its
   own filesystem; its state lives in Postgres. If the container ever refuses
